@@ -1,39 +1,40 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
-
-const API_BASE = "https://sports-ai-backend-9n38.onrender.com";
-
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, BarChart, Bar,
+  ResponsiveContainer, BarChart, Bar, Legend,
 } from "recharts";
 import {
   Activity, Heart, Wind, Zap, TrendingUp, Users, Radio, Bell, Settings,
-  LogOut, Search, ChevronDown, ChevronRight, ChevronLeft, Menu, X, Award,
-  ShieldAlert, Info, AlertTriangle, Droplet, Moon, Sun, Wifi, WifiOff,
+  LogOut, Search, ChevronDown, ChevronRight, ChevronLeft, Award,
+  ShieldAlert, Info, AlertTriangle, Droplet, Moon, Sun,
   Play, ArrowRight, CheckCircle2, Lock, Star, Clock, Gauge, Flame,
-  BarChart3, User, Eye, EyeOff, Trophy,Video
+  BarChart3, Eye, EyeOff, Trophy, Video, RefreshCw, FileText, Download,
+  GitCompare, Target, HeartPulse, History as HistoryIcon,
 } from "lucide-react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import VideoAnalysis from "./pages/VideoAnalysis";
+import SettingsModal from "./components/SettingsModal";
+import NotificationsPopover from "./components/NotificationsPopover";
+import { API_BASE, getTheme } from "./config";
 
-/* ============================== DESIGN TOKENS ============================== */
-const C = {
-  void: "#060A12",
-  panel: "#0B1220",
-  panel2: "#0F1830",
-  border: "rgba(148,178,222,0.12)",
-  borderBright: "rgba(94,234,255,0.35)",
-  cyan: "#22D3EE",
-  blue: "#3B82F6",
-  pulse: "#FB7185",
-  green: "#34D399",
-  amber: "#FBBF24",
-  text: "#E7EEF9",
-  muted: "#7E8CA6",
-  muted2: "#54607A",
+const DEFAULT_SETTINGS = {
+  name: "Alex Carter",
+  sport: "Track & Field / Soccer",
+  maxHr: 190,
+  fatigueThreshold: 70,
+  alertsEnabled: true,
+  coachNotifsEnabled: true,
+  liveUpdates: true,
 };
 
-const FontStyles = () => (
+const CONDITION_OPTIONS = [
+  { key: "normal", label: "Normal Activity" },
+  { key: "intense", label: "Intense Activity" },
+  { key: "high_fatigue", label: "High Fatigue" },
+  { key: "recovery", label: "Recovery" },
+];
+
+const FontStyles = ({ C }) => (
   <style>{`
     @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
     .f-display { font-family: 'Space Grotesk', sans-serif; }
@@ -46,17 +47,17 @@ const FontStyles = () => (
     @keyframes fadeUp { from { opacity: 0; transform: translateY(14px);} to {opacity:1; transform:translateY(0);} }
     @keyframes pulseDot { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
     @keyframes floaty { 0%,100% { transform: translateY(0);} 50% { transform: translateY(-6px);} }
-    .fade-up { animation: fadeUp 0.6s ease both; }
+    .fade-up { animation: fadeUp 0.5s ease both; }
     .pulse-dot { animation: pulseDot 1.6s ease-in-out infinite; }
     .floaty { animation: floaty 4s ease-in-out infinite; }
+    body { background: ${C.void}; color: ${C.text}; }
     @media (prefers-reduced-motion: reduce) {
       .fade-up, .pulse-dot, .floaty { animation: none !important; }
     }
   `}</style>
 );
 
-/* ============================== SIGNATURE: ECG LINE ============================== */
-function ECGLine({ color = C.pulse, height = 60, opacity = 1, strokeWidth = 2 }) {
+function ECGLine({ color, height = 60, opacity = 1, strokeWidth = 2 }) {
   const path = "M0,30 L40,30 L52,30 L58,8 L66,52 L74,14 L80,30 L100,30 L140,30 L152,30 L158,8 L166,52 L174,14 L180,30 L200,30 L240,30 L252,30 L258,8 L266,52 L274,14 L280,30 L300,30 L340,30 L352,30 L358,8 L366,52 L374,14 L380,30 L400,30";
   return (
     <svg viewBox="0 0 400 60" width="100%" height={height} preserveAspectRatio="none" style={{ opacity }}>
@@ -66,7 +67,6 @@ function ECGLine({ color = C.pulse, height = 60, opacity = 1, strokeWidth = 2 })
   );
 }
 
-/* ============================== HELPERS ============================== */
 function hashNoise(seed, t) {
   const x = Math.sin(seed * 12.9898 + t * 78.233) * 43758.5453;
   return (x - Math.floor(x)) * 2 - 1;
@@ -102,52 +102,97 @@ function telemetryAt(seed, t, fitnessBase) {
   };
 }
 
-/* ============================== LIVE BACKEND CONNECTION ==============================
-   Points at the Flask API in server.py. Only reachable when this file is run as a real
-   app (e.g. `npm run dev`) on the same machine as the backend — the Claude.ai artifact
-   preview cannot reach localhost, so it will always fall back to simulated data here. */
+function makeInitialDemoTelemetry() {
+  return {
+    mode: "demo",
+    condition: "normal",
+    condition_label: "Normal Activity",
+    hr: 128,
+    spo2: 98.1,
+    fitness: 86,
+    fatigue: 34,
+    performance: 87,
+    readiness_score: 84,
+    hr_zone_pct: 67.4,
+    alert_level: "info",
+    activity: "Running",
+    steps: 3420,
+    temperature: 36.8,
+    posture: "Good",
+    spine_tilt: 9.2,
+    stride_length: 1.22,
+    cadence: 158,
+    movement: 14.2,
+    accel: { x: 1.02, y: 0.98, z: 9.81 },
+    gyro: { x: 12.4, y: -9.8, z: 6.1 },
+    sources: { wrist: "simulated", mode: "demo" },
+    timestamp: new Date().toLocaleTimeString(),
+  };
+}
 
-const LIVE_POLL_MS = 2000;
-
-function useLiveTelemetry(seed, fitnessBase, tick) {
-  const [data, setData] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [source, setSource] = useState("simulated"); // "live" | "simulated" | "connecting"
+function useLiveTelemetry(tick, liveUpdates) {
+  const [data, setData] = useState(() => makeInitialDemoTelemetry());
+  const [history, setHistory] = useState(() => {
+    const now = Date.now();
+    return Array.from({ length: 8 }, (_, i) => {
+      const s = telemetryAt(1, Math.floor(now / 2000) - (7 - i), 88);
+      return {
+        t: new Date(now - (7 - i) * 2000).toLocaleTimeString(),
+        hr: s.hr,
+        spo2: s.spo2,
+        movement: s.movement,
+      };
+    });
+  });
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [aiStatus, setAiStatus] = useState("local_fallback");
 
   useEffect(() => {
+    if (!liveUpdates) return;
     let cancelled = false;
 
     async function poll() {
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
-        const res = await fetch(`${API_BASE}/api/sensors/live`, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (!res.ok) throw new Error("bad response");
-        const json = await res.json();
+        const [liveRes, healthRes] = await Promise.all([
+          fetch(`${API_BASE}/api/sensors/live`),
+          fetch(`${API_BASE}/api/health`),
+        ]);
+        if (!liveRes.ok) throw new Error(`HTTP ${liveRes.status}`);
+        const json = await liveRes.json();
+        if (healthRes.ok) {
+          const h = await healthRes.json();
+          if (!cancelled) {
+            setBackendOnline(h.backend === "online");
+            setAiStatus(h.ai_service || "local_fallback");
+          }
+        }
         if (cancelled) return;
-        const fitness = Math.round(clamp(100 - json.fatigue * 0.35, 40, 99));
-        const shaped = { ...json, fitness };
-        setData(shaped);
-        setSource("live");
-        setHistory((h) => [...h.slice(-23), { t: json.timestamp, hr: json.hr, spo2: json.spo2, movement: json.movement }]);
-      } catch (e) {
-    console.error("Backend Error:", e);
+        setData(json);
+        setHistory((h) => [
+          ...h.slice(-23),
+          { t: json.timestamp, hr: json.hr, spo2: json.spo2, movement: json.movement },
+        ]);
+      } catch {
         if (cancelled) return;
-        // Backend unreachable (expected inside the artifact preview) — use built-in simulation
-        const t = telemetryAt(seed, tick, fitnessBase);
-        setData(t);
-        setSource("simulated");
-        setHistory((h) => [...h.slice(-23), { t: `${tick}`, hr: t.hr, spo2: t.spo2, movement: t.movement }]);
+        setBackendOnline(false);
+        // Smooth local fallback demo update so UI never stalls
+        const local = telemetryAt(1, tick, 87);
+        const nowStr = new Date().toLocaleTimeString();
+        setData((prev) => ({
+          ...prev,
+          ...local,
+          readiness_score: Math.round(clamp((100 - local.fatigue) * 0.45 + local.performance * 0.4 + 15, 20, 99)),
+          timestamp: nowStr,
+        }));
+        setHistory((h) => [...h.slice(-23), { t: nowStr, hr: local.hr, spo2: local.spo2, movement: local.movement }]);
       }
     }
 
     poll();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick]);
+  }, [tick, liveUpdates]);
 
-  return { data, history, source };
+  return { data, setData, history, backendOnline, aiStatus };
 }
 
 const PLAYERS = [
@@ -163,23 +208,13 @@ const PLAYERS = [
 
 function aiMessagesFor(t) {
   const msgs = [];
-  if (t.hr > 165) msgs.push({ p: "critical", icon: Heart, text: `Heart rate at ${t.hr} BPM is well above normal training zone. Consider easing intensity now.` });
-  if (t.spo2 < 94) msgs.push({ p: "critical", icon: Wind, text: `SpO₂ dropped to ${t.spo2}%. Slow your breathing and check in with staff if this persists.` });
-  if (t.fatigue > 72) msgs.push({ p: "warning", icon: Flame, text: `Fatigue is trending high at ${t.fatigue}%. A short recovery break will protect today's performance.` });
-  if (t.movement > 8 && t.gyro.x > 20) msgs.push({ p: "warning", icon: ShieldAlert, text: "Unusual rotational movement detected — a common precursor to ankle or knee strain. Watch your footing." });
-  if (msgs.length < 2) msgs.push({ p: "info", icon: Droplet, text: "You're 40 minutes into activity — a hydration break now will keep performance steady." });
-  if (msgs.length < 3) msgs.push({ p: "info", icon: TrendingUp, text: `Heart rate is sitting in a strong training zone. Great window to push a controlled interval.` });
-  msgs.push({ p: "info", icon: Moon, text: "Cool down with 5 minutes of light movement and stretching before you finish today." });
+  if (t.hr > 165) msgs.push({ p: "critical", icon: Heart, text: `Heart rate at ${t.hr} BPM is above normal training zone. Ease intensity now.` });
+  if (t.spo2 < 95) msgs.push({ p: "critical", icon: Wind, text: `SpO₂ dropped to ${t.spo2}%. Slow breathing and recover.` });
+  if (t.fatigue > 70) msgs.push({ p: "warning", icon: Flame, text: `Fatigue is high at ${t.fatigue}%. Schedule active recovery.` });
+  if (msgs.length < 2) msgs.push({ p: "info", icon: Droplet, text: "Stay hydrated — 250 ml water every 20 minutes of training." });
+  if (msgs.length < 3) msgs.push({ p: "info", icon: TrendingUp, text: `Heart rate (${t.hr} BPM) is in a productive training zone.` });
   return msgs.slice(0, 4);
 }
-
-const SESSIONS = [
-  { date: "Jul 10, 2026", duration: "58 min", avgHr: 138, avgSpo2: 97, score: 88, activity: "Match" },
-  { date: "Jul 8, 2026", duration: "42 min", avgHr: 121, avgSpo2: 98, score: 81, activity: "Training" },
-  { date: "Jul 6, 2026", duration: "35 min", avgHr: 109, avgSpo2: 98, score: 76, activity: "Recovery" },
-  { date: "Jul 3, 2026", duration: "61 min", avgHr: 145, avgSpo2: 96, score: 91, activity: "Match" },
-  { date: "Jul 1, 2026", duration: "50 min", avgHr: 132, avgSpo2: 97, score: 84, activity: "Training" },
-];
 
 const BADGES = [
   { name: "Iron Lungs", desc: "SpO₂ above 97% for a full session", icon: Wind, earned: true },
@@ -190,22 +225,28 @@ const BADGES = [
   { name: "Perfect Week", desc: "7 straight days of logged activity", icon: Star, earned: true },
 ];
 
-/* ============================== SMALL UI PRIMITIVES ============================== */
-function GlassCard({ children, className = "", style = {}, glow }) {
+/* ============================== UI PRIMITIVES ============================== */
+function GlassCard({ children, className = "", style = {}, glow, C }) {
   return (
-    <div className={`rounded-2xl backdrop-blur-md ${className}`}
+    <div
+      className={`rounded-2xl backdrop-blur-md ${className}`}
       style={{
-        background: "linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015))",
+        background: C.cardBg,
         border: `1px solid ${glow ? C.borderBright : C.border}`,
-        boxShadow: glow ? `0 0 0 1px rgba(94,234,255,0.06), 0 12px 40px -12px rgba(34,211,238,0.25)` : "0 8px 30px -18px rgba(0,0,0,0.6)",
+        boxShadow: glow
+          ? `0 0 0 1px rgba(94,234,255,0.06), 0 12px 40px -12px rgba(34,211,238,0.2)`
+          : C.dark
+          ? "0 8px 30px -18px rgba(0,0,0,0.6)"
+          : "0 4px 20px -10px rgba(15,23,42,0.12)",
         ...style,
-      }}>
+      }}
+    >
       {children}
     </div>
   );
 }
 
-function Ring({ value, size = 76, stroke = 7, color = C.cyan, label, sub }) {
+function Ring({ value, size = 76, stroke = 7, color, label, sub, C }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const off = c - (clamp(value, 0, 100) / 100) * c;
@@ -213,15 +254,15 @@ function Ring({ value, size = 76, stroke = 7, color = C.cyan, label, sub }) {
     <div className="flex flex-col items-center justify-center">
       <div style={{ position: "relative", width: size, height: size }}>
         <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
-          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={stroke} />
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={C.subtleBg} strokeWidth={stroke} />
           <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke}
             strokeDasharray={c} strokeDashoffset={off} strokeLinecap="round"
-            style={{ transition: "stroke-dashoffset 0.8s ease" }} />
+            style={{ transition: "stroke-dashoffset 0.7s ease" }} />
         </svg>
-        <div style={{ position: "absolute", inset: 0 }} className="flex items-center justify-center f-mono font-semibold" >
+        <div style={{ position: "absolute", inset: 0 }} className="flex items-center justify-center f-mono font-semibold">
           <span style={{ color: C.text, fontSize: size * 0.22 }}>
-  {sub ? parseInt(sub) : Math.round(value)}
-</span>
+            {sub ? parseInt(sub, 10) : Math.round(value)}
+          </span>
         </div>
       </div>
       {label && <div className="f-body text-xs mt-2 text-center" style={{ color: C.muted }}>{label}</div>}
@@ -230,13 +271,14 @@ function Ring({ value, size = 76, stroke = 7, color = C.cyan, label, sub }) {
   );
 }
 
-function PriorityBadge({ p }) {
+function PriorityBadge({ p, C }) {
   const map = {
-    critical: { bg: "rgba(251,113,133,0.12)", fg: C.pulse, label: "Critical", Icon: AlertTriangle },
-    warning: { bg: "rgba(251,191,36,0.12)", fg: C.amber, label: "Warning", Icon: ShieldAlert },
-    info: { bg: "rgba(34,211,238,0.12)", fg: C.cyan, label: "Info", Icon: Info },
+    critical: { bg: "rgba(251,113,133,0.14)", fg: C.pulse, label: "Critical", Icon: AlertTriangle },
+    warning: { bg: "rgba(251,191,36,0.14)", fg: C.amber, label: "Warning", Icon: ShieldAlert },
+    positive: { bg: "rgba(52,211,153,0.14)", fg: C.green, label: "Optimal", Icon: CheckCircle2 },
+    info: { bg: "rgba(34,211,238,0.14)", fg: C.cyan, label: "Info", Icon: Info },
   };
-  const m = map[p];
+  const m = map[p] || map.info;
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] f-body font-medium"
       style={{ background: m.bg, color: m.fg }}>
@@ -245,81 +287,81 @@ function PriorityBadge({ p }) {
   );
 }
 
-function StatChip({ icon: Icon, label, value, unit, color }) {
+function StatChip({ icon: Icon, label, value, unit, color, C }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${C.border}` }}>
+    <div className="flex items-center gap-3 px-4 py-3 rounded-xl" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
       <div className="p-2 rounded-lg" style={{ background: `${color}1A` }}><Icon size={16} color={color} /></div>
       <div>
-        <div className="f-mono text-lg font-semibold" style={{ color: C.text, lineHeight: 1 }}>{value}<span className="text-xs ml-1" style={{ color: C.muted }}>{unit}</span></div>
+        <div className="f-mono text-lg font-semibold" style={{ color: C.text, lineHeight: 1 }}>
+          {value}<span className="text-xs ml-1" style={{ color: C.muted }}>{unit}</span>
+        </div>
         <div className="f-body text-[11px]" style={{ color: C.muted }}>{label}</div>
       </div>
     </div>
   );
 }
 
-function ConnDot({ connected }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 f-body text-xs" style={{ color: connected ? C.green : C.pulse }}>
-      <span className="w-2 h-2 rounded-full pulse-dot" style={{ background: connected ? C.green : C.pulse }} />
-      {connected ? "Connected" : "Offline"}
-    </span>
-  );
-}
+/* Remove unused DemoDot */
 
 /* ============================== LANDING PAGE ============================== */
-function Landing({ onGetStarted }) {
+function Landing({ onGetStarted, dark, setDark, C }) {
   const [openFaq, setOpenFaq] = useState(0);
   const faqs = [
-    { q: "What hardware does this run on?", a: "An ESP32 microcontroller paired with an MPU6050 motion sensor and a MAX30102 heart-rate and SpO₂ sensor, streaming live telemetry over WiFi." },
-    { q: "How fast is the data?", a: "Readings stream continuously with no page refresh needed — dashboards update as soon as new samples arrive." },
-    { q: "Can a coach see the whole team at once?", a: "Yes. The coach dashboard aggregates every connected player's vitals, activity, and fatigue into one live view." },
-    { q: "Does the AI coach replace a real coach?", a: "No — it flags patterns in real time (fatigue, irregular heart rate, risky movement) so human coaches can act faster." },
+    { q: "Do I need physical ESP32 hardware to use this?", a: "No. The platform includes a complete Software-Only Demo Mode that generates realistic athlete telemetry, stores sessions in SQLite, and powers AI coaching and video analysis without any physical sensors." },
+    { q: "How does the AI Coach work?", a: "It uses Gemini AI when an API key is configured, and automatically runs a local rule-based sports coaching engine using the athlete's real metrics and fatigue score." },
+    { q: "How does Video Analysis work?", a: "Upload any training video (MP4, MOV, AVI, WebM, MKV). OpenCV optical-flow and motion-symmetry analysis evaluates posture, balance, and movement consistency frame by frame." },
+    { q: "Can a coach monitor the whole team?", a: "Yes. Switch to Coach Login to view simulated team vitals, filter by activity, inspect individual athletes, and review alerts." },
   ];
   const features = [
-    { icon: Heart, title: "Live Vitals", desc: "Heart rate and SpO₂ streamed straight from the wearable, sample by sample." },
-    { icon: Activity, title: "Motion Intelligence", desc: "Accelerometer and gyroscope data classify activity from idle to full sprint." },
-    { icon: Zap, title: "AI Coaching", desc: "Personalized, priority-ranked guidance generated from your own sensor patterns." },
-    { icon: ShieldAlert, title: "Injury Prevention", desc: "Unusual movement signatures are flagged before they become a strain." },
+    { icon: Heart, title: "Simulated Live Vitals", desc: "Heart rate, SpO₂, cadence, temperature, and fatigue simulated in real time." },
+    { icon: Activity, title: "Video Biomechanics", desc: "Upload training clips for frame-by-frame posture, balance, and consistency scoring." },
+    { icon: Zap, title: "AI Coaching", desc: "Personalized, reason-backed recommendations from Gemini or our local sports engine." },
+    { icon: FileText, title: "Reports & History", desc: "SQLite session tracking, side-by-side comparison, and downloadable PDF reports." },
   ];
+
   return (
     <div className="min-h-screen f-body" style={{ background: C.void, color: C.text }}>
-      <FontStyles />
-      {/* Nav */}
-      <nav className="sticky top-0 z-30 flex items-center justify-between px-6 md:px-12 py-4" style={{ background: "rgba(6,10,18,0.75)", backdropFilter: "blur(10px)", borderBottom: `1px solid ${C.border}` }}>
+      <FontStyles C={C} />
+      <nav className="sticky top-0 z-30 flex items-center justify-between px-6 md:px-12 py-4" style={{ background: C.navBg, backdropFilter: "blur(10px)", borderBottom: `1px solid ${C.border}` }}>
         <div className="flex items-center gap-2 f-display font-semibold text-lg">
           <Activity color={C.cyan} size={22} /> Sports<span style={{ color: C.cyan }}>AI</span> Wearable
         </div>
         <div className="hidden md:flex items-center gap-8 f-body text-sm" style={{ color: C.muted }}>
-          <a href="#features" className="hover:text-white transition">Features</a>
-          <a href="#how" className="hover:text-white transition">How It Works</a>
-          <a href="#testimonials" className="hover:text-white transition">Testimonials</a>
-          <a href="#faq" className="hover:text-white transition">FAQ</a>
+          <a href="#features" className="hover:opacity-80 transition">Features</a>
+          <a href="#how" className="hover:opacity-80 transition">How It Works</a>
+          <a href="#faq" className="hover:opacity-80 transition">FAQ</a>
         </div>
-        <button onClick={onGetStarted} className="px-4 py-2 rounded-full f-body text-sm font-medium transition hover:opacity-90"
-          style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}>
-          Get Started
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setDark(!dark)}
+            aria-label="Toggle theme"
+            className="p-2 rounded-lg cursor-pointer"
+            style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}
+          >
+            {dark ? <Sun size={16} color={C.muted} /> : <Moon size={16} color={C.muted} />}
+          </button>
+          <button onClick={onGetStarted} className="px-4 py-2 rounded-full f-body text-sm font-medium transition hover:opacity-90 cursor-pointer"
+            style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}>
+            Get Started
+          </button>
+        </div>
       </nav>
 
-      {/* Hero */}
       <header className="relative px-6 md:px-12 pt-16 pb-24 overflow-hidden">
         <div className="absolute inset-x-0 top-24 opacity-30 pointer-events-none">
           <ECGLine color={C.pulse} height={120} strokeWidth={1.5} />
         </div>
         <div className="relative max-w-3xl mx-auto text-center fade-up">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs f-mono mb-6" style={{ border: `1px solid ${C.border}`, color: C.cyan }}>
-            <Radio size={12} className="pulse-dot" /> LIVE TELEMETRY · ESP32 + MPU6050 + MAX30102
-          </div>
           <h1 className="f-display font-semibold leading-tight text-4xl md:text-6xl">
             Every heartbeat, every stride,<br />
-            <span style={{ color: C.cyan }}>read in real time.</span>
+            <span style={{ color: C.cyan }}>analyzed in real time.</span>
           </h1>
           <p className="mt-6 f-body text-base md:text-lg" style={{ color: C.muted }}>
-            A wearable analytics platform that turns raw motion and vitals data into live coaching insight —
-            for the athlete on the field and the coach on the sideline.
+            A complete Sports AI analytics platform combining simulated athlete telemetry,
+            AI coaching, computer-vision video analysis, and PDF reporting.
           </p>
           <div className="mt-9 flex items-center justify-center gap-4">
-            <button onClick={onGetStarted} className="flex items-center gap-2 px-6 py-3 rounded-full f-body font-medium transition hover:opacity-90"
+            <button onClick={onGetStarted} className="flex items-center gap-2 px-6 py-3 rounded-full f-body font-medium transition hover:opacity-90 cursor-pointer"
               style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}>
               Get Started <ArrowRight size={16} />
             </button>
@@ -329,25 +371,23 @@ function Landing({ onGetStarted }) {
           </div>
         </div>
 
-        {/* Live demo stat strip */}
         <div className="relative max-w-4xl mx-auto mt-16 grid grid-cols-2 md:grid-cols-4 gap-3 fade-up">
-          <StatChip icon={Heart} label="Heart Rate" value="142" unit="BPM" color={C.pulse} />
-          <StatChip icon={Wind} label="SpO₂" value="98" unit="%" color={C.cyan} />
-          <StatChip icon={Activity} label="Movement" value="Running" unit="" color={C.blue} />
-          <StatChip icon={Gauge} label="Activity Level" value="High" unit="" color={C.green} />
+          <StatChip C={C} icon={Heart} label="Heart Rate" value="134" unit="BPM" color={C.pulse} />
+          <StatChip C={C} icon={Wind} label="SpO₂" value="98.1" unit="%" color={C.cyan} />
+          <StatChip C={C} icon={Activity} label="Movement" value="Running" unit="" color={C.blue} />
+          <StatChip C={C} icon={Gauge} label="Readiness" value="84" unit="/100" color={C.green} />
         </div>
       </header>
 
-      {/* Features */}
       <section id="features" className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
         <div className="max-w-6xl mx-auto">
           <div className="mb-12 max-w-lg">
-            <h2 className="f-display text-2xl md:text-3xl font-semibold">Built around the sensors, not the spreadsheet</h2>
-            <p className="mt-3 f-body text-sm" style={{ color: C.muted }}>Four pillars, one continuous stream of live data.</p>
+            <h2 className="f-display text-2xl md:text-3xl font-semibold">Complete Sports AI Suite</h2>
+            <p className="mt-3 f-body text-sm" style={{ color: C.muted }}>Telemetry simulation, AI coaching, video biomechanics, and session history.</p>
           </div>
           <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5">
             {features.map((f, i) => (
-              <GlassCard key={i} className="p-6">
+              <GlassCard C={C} key={i} className="p-6">
                 <div className="p-2.5 rounded-lg inline-flex mb-4" style={{ background: `${C.cyan}1A` }}>
                   <f.icon size={20} color={C.cyan} />
                 </div>
@@ -359,17 +399,16 @@ function Landing({ onGetStarted }) {
         </div>
       </section>
 
-      {/* How it works */}
       <section id="how" className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
         <div className="max-w-6xl mx-auto">
           <h2 className="f-display text-2xl md:text-3xl font-semibold mb-12 text-center">How it works</h2>
-          <div className="grid md:grid-cols-3 gap-8 relative">
+          <div className="grid md:grid-cols-3 gap-8">
             {[
-              { t: "Wear it", d: "The ESP32 wearable rides comfortably during training, syncing motion and vitals sensors continuously." },
-              { t: "Stream in real time", d: "Heart rate, SpO₂, acceleration, and gyroscope data flow in over WiFi with no manual refresh." },
-              { t: "Get AI insight", d: "The AI coach reads the pattern and surfaces the one thing to do next — hydrate, ease off, or push on." },
+              { t: "1. Sign in immediately", d: "Choose Player or Coach role and enter the dashboard right away — no hardware pairing wait." },
+              { t: "2. Explore Demo Conditions", d: "Switch between Normal, Intense, High Fatigue, and Recovery modes to watch metrics, charts, and alerts adapt." },
+              { t: "3. Coach, Video & Reports", d: "Generate personalized AI advice, upload training videos for CV analysis, and download PDF reports." },
             ].map((s, i) => (
-              <div key={i} className="fade-up" style={{ animationDelay: `${i * 0.12}s` }}>
+              <div key={i}>
                 <div className="f-mono text-xs mb-3" style={{ color: C.cyan }}>STEP {i + 1}</div>
                 <h3 className="f-display font-semibold text-lg">{s.t}</h3>
                 <p className="mt-2 f-body text-sm" style={{ color: C.muted }}>{s.d}</p>
@@ -379,58 +418,13 @@ function Landing({ onGetStarted }) {
         </div>
       </section>
 
-      {/* Why choose us */}
-      <section className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
-        <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-10 items-center">
-          <div>
-            <h2 className="f-display text-2xl md:text-3xl font-semibold">Why teams choose Sports AI Wearable</h2>
-            <ul className="mt-6 space-y-4">
-              {["Sub-second sensor updates, no polling delay", "Separate, purpose-built views for athletes and coaches", "Injury-risk pattern detection, not just raw numbers", "Works across desktop, tablet, and mobile sidelines"].map((t, i) => (
-                <li key={i} className="flex items-start gap-3 f-body text-sm" style={{ color: C.muted }}>
-                  <CheckCircle2 size={17} color={C.green} className="mt-0.5 flex-shrink-0" /> {t}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <GlassCard className="p-6 floaty">
-            <ECGLine color={C.cyan} height={90} />
-            <div className="grid grid-cols-3 gap-3 mt-2">
-              <Ring value={78} size={70} color={C.pulse} label="HR Zone" />
-              <Ring value={96} size={70} color={C.cyan} label="SpO₂" />
-              <Ring value={64} size={70} color={C.blue} label="Fitness" />
-            </div>
-          </GlassCard>
-        </div>
-      </section>
-
-      {/* Testimonials */}
-      <section id="testimonials" className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
-        <div className="max-w-6xl mx-auto">
-          <h2 className="f-display text-2xl md:text-3xl font-semibold mb-12 text-center">Trusted on the sideline</h2>
-          <div className="grid md:grid-cols-3 gap-5">
-            {[
-              { n: "Head Coach, Regional Academy", q: "We catch fatigue before it becomes an injury report now, not after." },
-              { n: "Performance Analyst", q: "The live view during matches changed how we make substitutions." },
-              { n: "Club Physiotherapist", q: "The movement alerts give us a head start we never had before." },
-            ].map((t, i) => (
-              <GlassCard key={i} className="p-6">
-                <div className="flex gap-1 mb-3">{Array.from({ length: 5 }).map((_, j) => <Star key={j} size={13} fill={C.amber} color={C.amber} />)}</div>
-                <p className="f-body text-sm italic" style={{ color: C.text }}>"{t.q}"</p>
-                <p className="f-body text-xs mt-4" style={{ color: C.muted }}>{t.n}</p>
-              </GlassCard>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* FAQ */}
       <section id="faq" className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
         <div className="max-w-2xl mx-auto">
           <h2 className="f-display text-2xl md:text-3xl font-semibold mb-10 text-center">Frequently asked questions</h2>
           <div className="space-y-3">
             {faqs.map((f, i) => (
-              <GlassCard key={i} className="overflow-hidden">
-                <button className="w-full flex items-center justify-between px-5 py-4 text-left" onClick={() => setOpenFaq(openFaq === i ? -1 : i)}>
+              <GlassCard C={C} key={i} className="overflow-hidden">
+                <button className="w-full flex items-center justify-between px-5 py-4 text-left cursor-pointer" onClick={() => setOpenFaq(openFaq === i ? -1 : i)}>
                   <span className="f-body text-sm font-medium">{f.q}</span>
                   <ChevronDown size={16} style={{ transform: openFaq === i ? "rotate(180deg)" : "none", transition: "0.2s", color: C.muted }} />
                 </button>
@@ -441,67 +435,115 @@ function Landing({ onGetStarted }) {
         </div>
       </section>
 
-      {/* Contact / CTA */}
-      <section id="contact" className="px-6 md:px-12 py-20" style={{ borderTop: `1px solid ${C.border}` }}>
-        <GlassCard className="max-w-4xl mx-auto p-10 text-center" glow>
-          <h2 className="f-display text-2xl md:text-3xl font-semibold">Ready to see your team live?</h2>
-          <p className="mt-3 f-body text-sm" style={{ color: C.muted }}>Sign in as a player or a coach to open the dashboard.</p>
-          <button onClick={onGetStarted} className="mt-7 inline-flex items-center gap-2 px-6 py-3 rounded-full f-body font-medium transition hover:opacity-90"
-            style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}>
-            Get Started <ArrowRight size={16} />
-          </button>
-        </GlassCard>
-      </section>
-
       <footer className="px-6 md:px-12 py-10 flex flex-col md:flex-row items-center justify-between gap-4" style={{ borderTop: `1px solid ${C.border}`, color: C.muted2 }}>
         <div className="flex items-center gap-2 f-display text-sm"><Activity size={16} color={C.cyan} /> Sports AI Wearable</div>
-        <p className="f-body text-xs">© 2026 Sports AI Wearable. Demo interface — sensor data simulated.</p>
+        <p className="f-body text-xs">© 2026 Sports AI Wearable — Software-Only Demo Platform.</p>
       </footer>
     </div>
   );
 }
 
 /* ============================== LOGIN ============================== */
-function LoginPage({ onLogin, onBack }) {
+function LoginPage({ onLoginSuccess, onBack, C }) {
+  const [mode, setMode] = useState("login"); // 'login' | 'register'
   const [role, setRole] = useState("player");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [forgotMsg, setForgotMsg] = useState("");
 
-  const submit = () => {
-    onLogin(role, email || (role === "player" ? "alex.carter@club.io" : "coach@club.io"));
+  const submit = async () => {
+    setError("");
+    setForgotMsg("");
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !pw) {
+      setError("Please enter both email and password.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
+      const payload =
+        mode === "login"
+          ? { email: trimmedEmail, password: pw, role }
+          : { email: trimmedEmail, password: pw, name: name.trim(), role };
+
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Authentication failed. Please check your credentials.");
+        return;
+      }
+
+      onLoginSuccess(data.token, data.user, remember);
+    } catch {
+      setError("Unable to reach authentication server. Please ensure the backend is running.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const fillDemo = () => {
+    setError("");
+    if (role === "coach") {
+      setEmail("coach@club.io");
+      setPw("coach123");
+    } else {
+      setEmail("alex.carter@club.io");
+      setPw("player123");
+    }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center f-body px-4 relative overflow-hidden" style={{ background: C.void, color: C.text }}>
-      <FontStyles />
+      <FontStyles C={C} />
       <div className="absolute inset-x-0 top-10 opacity-20 pointer-events-none"><ECGLine color={C.cyan} height={140} /></div>
-      <button onClick={onBack} className="absolute top-6 left-6 flex items-center gap-1 text-sm f-body" style={{ color: C.muted }}>
+      <button onClick={onBack} className="absolute top-6 left-6 flex items-center gap-1 text-sm f-body cursor-pointer" style={{ color: C.muted }}>
         <ChevronLeft size={16} /> Back
       </button>
-      <GlassCard className="w-full max-w-md p-8 relative fade-up" glow>
+      <GlassCard C={C} className="w-full max-w-md p-8 relative fade-up" glow>
         <div className="flex items-center gap-2 f-display font-semibold text-lg justify-center mb-1">
           <Activity color={C.cyan} size={20} /> Sports<span style={{ color: C.cyan }}>AI</span>
         </div>
-        <p className="text-center f-body text-xs mb-6" style={{ color: C.muted }}>Sign in to your dashboard</p>
+        <p className="text-center f-body text-xs mb-6" style={{ color: C.muted }}>
+          {mode === "login" ? "Sign in to your account" : "Create a new Player or Coach account"}
+        </p>
 
-        <div className="grid grid-cols-2 gap-2 mb-6 p-1 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
+        <div className="grid grid-cols-2 gap-2 mb-5 p-1 rounded-xl" style={{ background: C.subtleBg }}>
           {["player", "coach"].map((r) => (
-            <button key={r} onClick={() => setRole(r)}
-              className="py-2 rounded-lg f-body text-sm font-medium capitalize transition"
+            <button key={r} type="button" onClick={() => { setRole(r); setError(""); }}
+              className="py-2 rounded-lg f-body text-sm font-medium capitalize transition cursor-pointer"
               style={{ background: role === r ? `linear-gradient(135deg, ${C.cyan}, ${C.blue})` : "transparent", color: role === r ? "#04121A" : C.muted }}>
-              {r} Login
+              {r} {mode === "login" ? "Login" : ""}
             </button>
           ))}
         </div>
 
         <div className="space-y-4">
+          {mode === "register" && (
+            <div>
+              <label className="f-body text-xs" style={{ color: C.muted }}>Full Name</label>
+              <input value={name} onChange={(e) => setName(e.target.value)} type="text" placeholder={role === "coach" ? "Coach Delgado" : "Alex Carter"}
+                className="mt-1 w-full px-3 py-2.5 rounded-lg f-body text-sm outline-none"
+                style={{ background: C.subtleBg, border: `1px solid ${C.border}`, color: C.text }} />
+            </div>
+          )}
           <div>
             <label className="f-body text-xs" style={{ color: C.muted }}>Email</label>
             <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder={role === "player" ? "alex.carter@club.io" : "coach@club.io"}
               className="mt-1 w-full px-3 py-2.5 rounded-lg f-body text-sm outline-none"
-              style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}`, color: C.text }} />
+              style={{ background: C.subtleBg, border: `1px solid ${C.border}`, color: C.text }} />
           </div>
           <div>
             <label className="f-body text-xs" style={{ color: C.muted }}>Password</label>
@@ -509,57 +551,87 @@ function LoginPage({ onLogin, onBack }) {
               <input value={pw} onChange={(e) => setPw(e.target.value)} type={showPw ? "text" : "password"} placeholder="••••••••"
                 onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
                 className="w-full px-3 py-2.5 rounded-lg f-body text-sm outline-none pr-10"
-                style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}`, color: C.text }} />
-              <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-2.5" style={{ color: C.muted }}>
+                style={{ background: C.subtleBg, border: `1px solid ${C.border}`, color: C.text }} />
+              <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-2.5 cursor-pointer" style={{ color: C.muted }}>
                 {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
           </div>
+
+          {error && (
+            <div className="p-2.5 rounded-lg text-xs f-body flex items-center gap-2" style={{ background: "rgba(225,29,72,0.12)", border: `1px solid ${C.pulse}`, color: C.pulse }}>
+              <AlertTriangle size={14} className="flex-shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between text-xs f-body" style={{ color: C.muted }}>
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={remember} onChange={() => setRemember(!remember)} /> Remember me
             </label>
-            <a href="#" className="hover:text-white transition" style={{ color: C.cyan }}>Forgot password?</a>
+            <button type="button" onClick={() => setForgotMsg("Default accounts — Coach: coach@club.io / coach123 · Player: alex.carter@club.io / player123")} className="hover:underline cursor-pointer" style={{ color: C.cyan }}>
+              Forgot password?
+            </button>
           </div>
-          <button type="button" onClick={submit} className="w-full py-2.5 rounded-lg f-body font-medium text-sm transition hover:opacity-90"
+          {forgotMsg && (
+            <div className="p-2.5 rounded-lg text-xs f-body" style={{ background: `${C.cyan}15`, color: C.cyan }}>
+              {forgotMsg}
+            </div>
+          )}
+
+          <button type="button" onClick={submit} disabled={submitting}
+            className="w-full py-2.5 rounded-lg f-body font-medium text-sm transition hover:opacity-90 cursor-pointer disabled:opacity-60"
             style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}>
-            Sign in as {role === "player" ? "Player" : "Coach"}
+            {submitting
+              ? "Authenticating..."
+              : mode === "login"
+              ? `Sign in as ${role === "player" ? "Player" : "Coach"}`
+              : `Create ${role === "player" ? "Player" : "Coach"} Account`}
           </button>
+
+          <div className="flex items-center justify-between pt-2 text-xs f-body" style={{ borderTop: `1px solid ${C.border}`, color: C.muted }}>
+            <button type="button" onClick={fillDemo} className="hover:underline cursor-pointer" style={{ color: C.cyan }}>
+              Fill {role === "coach" ? "Coach" : "Player"} credentials
+            </button>
+            <button type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }} className="hover:underline cursor-pointer" style={{ color: C.text }}>
+              {mode === "login" ? "Create account" : "Back to Sign in"}
+            </button>
+          </div>
         </div>
       </GlassCard>
     </div>
   );
 }
 
-/* ============================== SHELL (sidebar + topbar) ============================== */
-function Sidebar({ items, active, setActive, collapsed, setCollapsed, onLogout, roleLabel, name }) {
+/* ============================== SHELL ============================== */
+function Sidebar({ items, active, setActive, collapsed, setCollapsed, onLogout, roleLabel, name, C }) {
   return (
-    <div className="flex flex-col h-full" style={{ width: collapsed ? 72 : 232, transition: "width 0.2s", background: C.panel, borderRight: `1px solid ${C.border}` }}>
+    <div className="flex flex-col h-full flex-shrink-0" style={{ width: collapsed ? 72 : 236, transition: "width 0.2s", background: C.panel, borderRight: `1px solid ${C.border}` }}>
       <div className="flex items-center gap-2 px-4 py-5" style={{ borderBottom: `1px solid ${C.border}` }}>
         <Activity color={C.cyan} size={22} className="flex-shrink-0" />
         {!collapsed && <span className="f-display font-semibold text-sm truncate">Sports<span style={{ color: C.cyan }}>AI</span></span>}
       </div>
-      <nav className="flex-1 py-4 px-2 space-y-1">
+      <nav className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
         {items.map((it) => (
           <button key={it.key} onClick={() => setActive(it.key)}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg f-body text-sm transition"
-            style={{ background: active === it.key ? "rgba(34,211,238,0.1)" : "transparent", color: active === it.key ? C.cyan : C.muted }}>
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg f-body text-sm transition cursor-pointer"
+            style={{ background: active === it.key ? "rgba(34,211,238,0.12)" : "transparent", color: active === it.key ? C.cyan : C.muted }}>
             <it.icon size={17} className="flex-shrink-0" />
-            {!collapsed && <span>{it.label}</span>}
+            {!collapsed && <span className="truncate">{it.label}</span>}
           </button>
         ))}
       </nav>
       <div className="p-2 space-y-1" style={{ borderTop: `1px solid ${C.border}` }}>
         {!collapsed && (
           <div className="px-3 py-2 mb-1">
-            <div className="f-body text-xs" style={{ color: C.text }}>{name}</div>
+            <div className="f-body text-xs font-medium truncate" style={{ color: C.text }}>{name}</div>
             <div className="f-body text-[11px]" style={{ color: C.muted }}>{roleLabel}</div>
           </div>
         )}
-        <button onClick={onLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg f-body text-sm" style={{ color: C.pulse }}>
+        <button onClick={onLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg f-body text-sm cursor-pointer" style={{ color: C.pulse }}>
           <LogOut size={17} /> {!collapsed && "Logout"}
         </button>
-        <button onClick={() => setCollapsed(!collapsed)} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg f-body text-xs" style={{ color: C.muted2 }}>
+        <button onClick={() => setCollapsed(!collapsed)} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg f-body text-xs cursor-pointer" style={{ color: C.muted2 }}>
           {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />} {!collapsed && "Collapse"}
         </button>
       </div>
@@ -567,195 +639,448 @@ function Sidebar({ items, active, setActive, collapsed, setCollapsed, onLogout, 
   );
 }
 
-function TopBar({ title, connected, lastUpdated, dark, setDark, notifCount = 0 }) {
+function TopBar({
+  title,
+  dark,
+  setDark,
+  C,
+  notifications,
+  onMarkRead,
+  onMarkAllRead,
+  onOpenSettings,
+}) {
   const [showNotif, setShowNotif] = useState(false);
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
   return (
-    <div className="flex items-center justify-between px-6 py-4" style={{ borderBottom: `1px solid ${C.border}`, background: C.panel }}>
-      <div>
-        <h1 className="f-display font-semibold text-lg">{title}</h1>
-        <div className="flex items-center gap-3 mt-0.5">
-          <span className="inline-flex items-center gap-1 f-mono text-[11px]" style={{ color: C.muted }}>
-            {connected ? <Wifi size={12} color={C.green} /> : <WifiOff size={12} color={C.pulse} />} ESP32 · <ConnDot connected={connected} />
-          </span>
-          <span className="f-mono text-[11px]" style={{ color: C.muted2 }}>Updated {lastUpdated}</span>
-        </div>
-      </div>
-      <div className="flex items-center gap-3 relative">
-        <button onClick={() => setDark(!dark)} className="p-2 rounded-lg" style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}` }}>
-          {dark ? <Sun size={16} color={C.muted} /> : <Moon size={16} color={C.muted} />}
+    <div className="flex items-center justify-between gap-3 px-6 py-4" style={{ borderBottom: `1px solid ${C.border}`, background: C.panel }}>
+      <h1 className="f-display font-semibold text-lg">{title}</h1>
+
+      <div className="flex items-center gap-2.5 relative">
+        <button
+          onClick={() => setDark(!dark)}
+          title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          className="p-2 rounded-lg cursor-pointer"
+          style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}
+        >
+          {dark ? <Sun size={16} color={C.amber} /> : <Moon size={16} color={C.blue} />}
         </button>
-        <button onClick={() => setShowNotif(!showNotif)} className="p-2 rounded-lg relative" style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}` }}>
+
+        <button
+          onClick={() => setShowNotif(!showNotif)}
+          title="Notifications"
+          className="p-2 rounded-lg relative cursor-pointer"
+          style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}
+        >
           <Bell size={16} color={C.muted} />
-          {notifCount > 0 && <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] flex items-center justify-center f-mono" style={{ background: C.pulse, color: "#fff" }}>{notifCount}</span>}
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full text-[9px] flex items-center justify-center f-mono"
+              style={{ background: C.pulse, color: "#fff" }}>
+              {unreadCount}
+            </span>
+          )}
         </button>
-        <button className="p-2 rounded-lg" style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}` }}>
+
+        <button
+          onClick={onOpenSettings}
+          title="Settings"
+          className="p-2 rounded-lg cursor-pointer"
+          style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}
+        >
           <Settings size={16} color={C.muted} />
         </button>
+
+        <NotificationsPopover
+          open={showNotif}
+          onClose={() => setShowNotif(false)}
+          theme={C}
+          notifications={notifications}
+          onMarkRead={onMarkRead}
+          onMarkAllRead={onMarkAllRead}
+        />
       </div>
     </div>
   );
 }
 
 /* ============================== PLAYER DASHBOARD ============================== */
-function PlayerDashboard({ tick, onLogout, name }) {
+function PlayerDashboard({ tick, onLogout, dark, setDark, C, settings, onSaveSettings }) {
   const [active, setActive] = useState("overview");
   const [collapsed, setCollapsed] = useState(false);
   const [range, setRange] = useState("Today");
-  const [dark, setDark] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [sessions, setSessions] = useState([]);
-  const [coachAdvice, setCoachAdvice] = useState("");
-  const me = PLAYERS[0];
-  const { data: t, history, source } = useLiveTelemetry(me.seed, me.fitnessBase, tick);
-  const messages = useMemo(() => (t ? aiMessagesFor(t) : []), [t]);
-  
-  
-  useEffect(() => {
-    fetch("https://sports-ai-backend-9n38.onrender.com/api/sessions")
-    .then((response) => response.json())
-    .then((data) => {
-      setSessions(data);
-    })
-    .catch((error) => {
-      console.error("Error loading sessions:", error);
-    });
-}, []);
-useEffect(() => {
-   fetch("https://sports-ai-backend-9n38.onrender.com/api/sessions")
-    .then((response) => response.json())
-    .then((data) => {
-      setSessions(data);
-    })
-    .catch((error) => {
-      console.error("Error loading sessions:", error);
-    });
-}, []);
+  const [analyticsSummary, setAnalyticsSummary] = useState({ weekly: [], progress: null, averages: {} });
+  const [coachData, setCoachData] = useState(null);
+  const [coachLoading, setCoachLoading] = useState(false);
 
-useEffect(() => {
-  async function loadCoach() {
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("");
+
+  const [notifications, setNotifications] = useState([
+    {
+      id: "welcome-demo",
+      title: "Demo Mode Active",
+      message: "Software-only simulated athlete telemetry is streaming. No physical hardware required.",
+      level: "info",
+      time: new Date().toLocaleTimeString(),
+      read: false,
+    },
+  ]);
+
+  const { data: t, setData: setLiveData, history } = useLiveTelemetry(
+    tick,
+    settings.liveUpdates
+  );
+
+  const pushNotification = useCallback((id, title, message, level = "info") => {
+    setNotifications((prev) => {
+      if (prev.some((n) => n.id === id)) return prev;
+      return [{ id, title, message, level, time: new Date().toLocaleTimeString(), read: false }, ...prev].slice(0, 20);
+    });
+  }, []);
+
+  const loadSessionsAndSummary = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE}/api/coach`);
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+      const [sessRes, sumRes] = await Promise.all([
+        fetch(`${API_BASE}/api/sessions`),
+        fetch(`${API_BASE}/api/analytics/summary`),
+      ]);
+      if (sessRes.ok) {
+        const sData = await sessRes.json();
+        setSessions(sData);
+        if (sData.length >= 2) {
+          setCompareA((prev) => prev || String(sData[0].id));
+          setCompareB((prev) => prev || String(sData[1].id));
+        }
       }
+      if (sumRes.ok) {
+        const sumData = await sumRes.json();
+        setAnalyticsSummary(sumData);
+      }
+    } catch {
+      // ignore if offline
+    }
+  }, []);
 
-      const data = await response.json();
+  const loadCoach = useCallback(async (telemetryOverride = null) => {
+    setCoachLoading(true);
+    const src = telemetryOverride || t;
+    const payload = {
+      heart_rate: src.hr,
+      spo2: src.spo2,
+      fatigue: src.fatigue,
+      performance: src.performance,
+      activity: src.activity,
+      steps: src.steps,
+      cadence: src.cadence,
+      stride_length: src.stride_length,
+      temperature: src.temperature,
+      posture: src.posture,
+      max_hr: settings.maxHr,
+    };
+    try {
+      const res = await fetch(`${API_BASE}/api/coach`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setCoachData(data);
+    } catch {
+      // Local JS fallback so AI Coach never errors
+      setCoachData({
+        source: "local",
+        model: "local-browser-fallback",
+        readiness_score: src.readiness_score || 80,
+        recovery_plan: [
+          "5 min cool-down walk and diaphragmatic breathing.",
+          "Hydrate with 300 ml water + electrolytes.",
+        ],
+        daily_goals: [
+          { id: "steps", title: "Daily Step Volume", current: src.steps || 3420, target: 8500, unit: "steps", progress: 40 },
+        ],
+        recommendations: [
+          {
+            category: "Heart Rate",
+            priority: src.hr > 165 ? "critical" : "positive",
+            title: src.hr > 165 ? "Ease Intensity" : "Steady Training Zone",
+            recommendation: src.hr > 165 ? "Slow down to a walk for 3 minutes." : "Maintain current aerobic pace.",
+            reason: `Heart rate is ${src.hr} BPM with fatigue at ${src.fatigue}%.`,
+          },
+          {
+            category: "SpO2 & Oxygenation",
+            priority: src.spo2 < 95 ? "warning" : "positive",
+            title: "Oxygenation Status",
+            recommendation: src.spo2 < 95 ? "Take deep rhythmic breaths." : "Oxygen delivery is strong.",
+            reason: `SpO2 is ${src.spo2}%.`,
+          },
+          {
+            category: "Fatigue & Recovery",
+            priority: src.fatigue >= 70 ? "critical" : "info",
+            title: "Recovery Guidance",
+            recommendation: src.fatigue >= 70 ? "Stop sprints and hydrate immediately." : "Continue with planned cool-down.",
+            reason: `Fatigue is ${src.fatigue}% at ${src.temperature}°C.`,
+          },
+        ],
+      });
+    } finally {
+      setCoachLoading(false);
+    }
+  }, [t, settings.maxHr]);
 
-      console.log("Coach API:", data);
+  useEffect(() => {
+    loadSessionsAndSummary();
+    loadCoach();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-      setCoachAdvice(data.advice || "No advice available.");
-    } catch (error) {
-      console.error("Error loading AI Coach:", error);
-
-      setCoachAdvice(
-        "Unable to connect to AI Coach.\nPlease try again in a few seconds."
+  // Derive real athlete-activity notifications when thresholds are crossed
+  useEffect(() => {
+    if (!settings.alertsEnabled) return;
+    if (t.fatigue >= settings.fatigueThreshold) {
+      pushNotification(
+        `fatigue-${Math.floor(t.fatigue / 5)}`,
+        "High Fatigue Detected",
+        `Fatigue reached ${t.fatigue}% (threshold ${settings.fatigueThreshold}%). Consider active recovery.`,
+        "warning"
       );
     }
-  }
+    if (t.hr > 168) {
+      pushNotification(
+        `hr-high-${Math.floor(t.hr / 5)}`,
+        "Elevated Heart Rate",
+        `Heart rate is ${t.hr} BPM during ${t.activity}. Monitor breathing closely.`,
+        "critical"
+      );
+    }
+    if (t.spo2 < 94.5) {
+      pushNotification(
+        `spo2-low-${Math.floor(t.spo2)}`,
+        "Low SpO₂ Reading",
+        `SpO₂ dipped to ${t.spo2}%. Pause intense effort and recover.`,
+        "critical"
+      );
+    }
+  }, [t.fatigue, t.hr, t.spo2, t.activity, settings.alertsEnabled, settings.fatigueThreshold, pushNotification]);
 
-  loadCoach();
-}, []);
-
-  if (!t) {
-    return (
-      <div className="min-h-screen flex items-center justify-center f-body" style={{ background: C.void, color: C.muted }}>
-        <FontStyles />Connecting to sensors…
-      </div>
-    );
-  }
+  const handleChangeCondition = async (cond) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/demo/condition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ condition: cond }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setLiveData(updated);
+        loadCoach(updated);
+        loadSessionsAndSummary();
+        if (settings.coachNotifsEnabled) {
+          pushNotification(
+            `cond-${cond}-${Date.now()}`,
+            "Demo Condition Updated",
+            `Switched simulation to ${updated.condition_label}. AI Coach & metrics updated.`,
+            "info"
+          );
+        }
+      }
+    } catch {
+      // ignore if offline
+    }
+  };
 
   const items = [
     { key: "overview", label: "Overview", icon: Gauge },
     { key: "analytics", label: "Analytics", icon: BarChart3 },
     { key: "ai", label: "AI Coach", icon: Zap },
+    { key: "video", label: "Video Analysis", icon: Video },
+    { key: "history", label: "Session History", icon: HistoryIcon },
+    { key: "reports", label: "Reports", icon: FileText },
     { key: "achievements", label: "Achievements", icon: Award },
-    {key: "video",label: "Video Analysis",icon: Video},
   ];
+
+  const titleMap = {
+    overview: "Player Overview",
+    analytics: "Performance Analytics",
+    ai: "AI Coach",
+    video: "Video Analysis",
+    history: "Session History & Comparison",
+    reports: "Performance Reports",
+    achievements: "Achievements",
+  };
+
+  const sessA = sessions.find((s) => String(s.id) === String(compareA));
+  const sessB = sessions.find((s) => String(s.id) === String(compareB));
 
   return (
     <div className="min-h-screen flex f-body" style={{ background: C.void, color: C.text }}>
-      <FontStyles />
-      <Sidebar items={items} active={active} setActive={setActive} collapsed={collapsed} setCollapsed={setCollapsed}
-        onLogout={onLogout} roleLabel="Player" name={name} />
-      <div className="flex-1 min-w-0">
-        <TopBar title={active === "overview" ? "Player Overview" : active === "analytics" ? "Performance Analytics" : active === "ai" ? "AI Coach" : "Achievements"}
-          connected={true} lastUpdated="just now" dark={dark} setDark={setDark} notifCount={messages.filter(m => m.p !== "info").length} />
-        <div className="px-6 pt-4">
-  <span
-    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] f-mono"
-    style={{
-      background: "rgba(52,211,153,0.12)",
-      color: C.green,
-    }}
-  >
-    <span
-      className="w-1.5 h-1.5 rounded-full pulse-dot"
-      style={{ background: C.green }}
-    />
-    CONNECTED — Flask Backend + AI Model
-  </span>
-</div>
-        <div className="p-6 space-y-6 overflow-y-auto" style={{ maxHeight: "calc(100vh - 73px)" }}>
+      <FontStyles C={C} />
+      <Sidebar
+        C={C}
+        items={items}
+        active={active}
+        setActive={setActive}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        onLogout={onLogout}
+        roleLabel={settings.sport}
+        name={settings.name}
+      />
+      <div className="flex-1 min-w-0 flex flex-col">
+        <TopBar
+          title={titleMap[active] || "Dashboard"}
+          dark={dark}
+          setDark={setDark}
+          C={C}
+          notifications={notifications}
+          onMarkRead={(id) =>
+            setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
+          }
+          onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+
+        <div className="p-6 space-y-6 overflow-y-auto flex-1" style={{ maxHeight: "calc(100vh - 76px)" }}>
+          {/* Demo Condition Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl" style={{ background: C.panel, border: `1px solid ${C.border}` }}>
+            <div className="flex items-center gap-2 text-xs f-body" style={{ color: C.muted }}>
+              <Radio size={14} color={C.cyan} />
+              <span>Athlete Demo Condition:</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {CONDITION_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  onClick={() => handleChangeCondition(opt.key)}
+                  className="px-3 py-1 rounded-full text-xs f-body font-medium cursor-pointer transition"
+                  style={{
+                    background: t.condition === opt.key ? C.cyan : C.subtleBg,
+                    color: t.condition === opt.key ? "#04121A" : C.muted,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {active === "overview" && (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                <GlassCard className="p-4 flex flex-col items-center">
-                <Ring value={((t.hr > 0 ? t.hr : 78) / 190) * 100} color={C.pulse} label="Heart Rate" sub={`${t.hr > 0 ? t.hr : 78} BPM`}/></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={t.spo2} color={C.cyan} label="SpO₂" sub={`${t.spo2}%`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={t.fatigue} color={C.amber} label="Fatigue" sub={`${t.fatigue}%`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={t.performance} color={C.green} label="Performance" sub={`${t.performance}/100`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={t.fitness} color={C.blue} label="Fitness Score" sub={`${t.fitness}/100`} /></GlassCard>
+              {/* Vitals + Readiness Rings */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                <GlassCard C={C} className="p-4 flex flex-col items-center" glow>
+                  <Ring C={C} value={t.readiness_score || 82} color={C.cyan} label="Readiness" sub={`${t.readiness_score || 82}/100`} />
+                </GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center">
+                  <Ring C={C} value={(t.hr / (settings.maxHr || 190)) * 100} color={C.pulse} label="Heart Rate" sub={`${t.hr} BPM`} />
+                </GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center">
+                  <Ring C={C} value={t.spo2} color={C.blue} label="SpO₂" sub={`${t.spo2}%`} />
+                </GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center">
+                  <Ring C={C} value={t.fatigue} color={C.amber} label="Fatigue" sub={`${t.fatigue}%`} />
+                </GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center">
+                  <Ring C={C} value={t.performance} color={C.green} label="Performance" sub={`${t.performance}/100`} />
+                </GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center">
+                  <Ring C={C} value={t.fitness} color={C.cyan} label="Fitness" sub={`${t.fitness}/100`} />
+                </GlassCard>
               </div>
 
-              <div className="grid md:grid-cols-3 gap-4">
-                <GlassCard className="p-5 md:col-span-2">
+              {/* Motion & Biomechanics + Recovery Recommendation */}
+              <div className="grid lg:grid-cols-3 gap-4">
+                <GlassCard C={C} className="p-5 lg:col-span-2">
                   <div className="flex items-center justify-between mb-3">
-                    <h3 className="f-display font-semibold text-sm">Live Motion</h3>
+                    <h3 className="f-display font-semibold text-sm">Simulated Live Motion &amp; Biomechanics</h3>
                     <span className="px-2.5 py-1 rounded-full text-xs f-mono" style={{ background: `${C.blue}1A`, color: C.blue }}>{t.activity}</span>
                   </div>
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
+                      <div className="f-body text-[11px]" style={{ color: C.muted }}>Steps</div>
+                      <div className="f-mono text-base font-semibold">{t.steps}</div>
+                    </div>
+                    <div className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
+                      <div className="f-body text-[11px]" style={{ color: C.muted }}>Cadence</div>
+                      <div className="f-mono text-base font-semibold">{t.cadence} spm</div>
+                    </div>
+                    <div className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
+                      <div className="f-body text-[11px]" style={{ color: C.muted }}>Stride Length</div>
+                      <div className="f-mono text-base font-semibold">{t.stride_length} m</div>
+                    </div>
+                    <div className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
+                      <div className="f-body text-[11px]" style={{ color: C.muted }}>Temp / Posture</div>
+                      <div className="f-mono text-sm font-semibold">{t.temperature}°C · {t.posture}</div>
+                    </div>
                     {["x", "y", "z"].map((ax) => (
-                      <div key={ax} className="p-3 rounded-lg" style={{ background: "rgba(255,255,255,0.03)" }}>
+                      <div key={ax} className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
                         <div className="f-body text-[11px]" style={{ color: C.muted }}>Accel {ax.toUpperCase()}</div>
-                        <div className="f-mono text-base font-semibold">{t.accel[ax]}</div>
+                        <div className="f-mono text-sm font-semibold">{t.accel?.[ax]}</div>
                       </div>
                     ))}
-                    {["x", "y", "z"].map((ax) => (
-                      <div key={"g" + ax} className="p-3 rounded-lg" style={{ background: "rgba(255,255,255,0.03)" }}>
-                        <div className="f-body text-[11px]" style={{ color: C.muted }}>Gyro {ax.toUpperCase()}</div>
-                        <div className="f-mono text-base font-semibold">{t.gyro[ax]}°/s</div>
-                      </div>
-                    ))}
+                    <div className="p-3 rounded-lg" style={{ background: C.subtleBg }}>
+                      <div className="f-body text-[11px]" style={{ color: C.muted }}>Spine Tilt</div>
+                      <div className="f-mono text-sm font-semibold">{t.spine_tilt ?? 9.2}°</div>
+                    </div>
                   </div>
                 </GlassCard>
-                <GlassCard className="p-5">
-                  <h3 className="f-display font-semibold text-sm mb-3">Sensor Status</h3>
-                  <div className="space-y-2.5 f-body text-sm">
-                    <div className="flex justify-between">
-                        <span style={{ color: C.muted }}>ESP32</span>
-                        <ConnDot connected={t.sources?.wrist === "live"} />
-                    </div>
-                    <div className="flex justify-between">
-                        <span style={{ color: C.muted }}>MPU6050</span>
-                        <ConnDot connected={t.sources?.waist === "live"} />
-                    </div>
-                    <div className="flex justify-between">
-                        <span style={{ color: C.muted }}>MAX30102</span>
-                        <ConnDot connected={t.sources?.ankle === "live"} />
-                    </div>
-                        <span className="f-mono text-xs">{t.timestamp}</span>
-                    </div>
+
+                {/* Recovery Recommendation */}
+                <GlassCard C={C} className="p-5 flex flex-col justify-between">
+                  <div>
+                    <h3 className="f-display font-semibold text-sm flex items-center gap-2 mb-3">
+                      <HeartPulse size={16} color={C.green} /> Recovery Recommendation
+                    </h3>
+                    <ul className="space-y-2 f-body text-xs" style={{ color: C.muted }}>
+                      {(coachData?.recovery_plan || [
+                        "5 min cool-down walk & rhythmic breathing.",
+                        "Rehydrate with 300 ml water + electrolytes.",
+                      ]).map((tip, i) => (
+                        <li key={i} className="leading-relaxed" style={{ color: C.text }}>• {tip}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    onClick={() => setActive("ai")}
+                    className="mt-4 w-full py-2 rounded-xl f-body text-xs font-medium cursor-pointer"
+                    style={{ background: `${C.cyan}1A`, color: C.cyan }}
+                  >
+                    Open Full AI Coach →
+                  </button>
                 </GlassCard>
               </div>
 
-              <GlassCard className="p-5">
+              {/* AI Training Goals */}
+              <GlassCard C={C} className="p-5">
+                <h3 className="f-display font-semibold text-sm flex items-center gap-2 mb-4">
+                  <Target size={16} color={C.cyan} /> AI Daily Training Goals
+                </h3>
+                <div className="grid md:grid-cols-3 gap-4">
+                  {(coachData?.daily_goals || []).map((g) => (
+                    <div key={g.id} className="p-4 rounded-xl" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                      <div className="flex items-center justify-between text-xs f-body mb-2">
+                        <span className="font-medium">{g.title}</span>
+                        <span className="f-mono" style={{ color: C.cyan }}>{g.current} / {g.target} {g.unit}</span>
+                      </div>
+                      <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "rgba(128,128,128,0.2)" }}>
+                        <div className="h-full" style={{ width: `${g.progress}%`, background: `linear-gradient(90deg, ${C.cyan}, ${C.green})` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+
+              {/* Heart Rate Trend */}
+              <GlassCard C={C} className="p-5">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="f-display font-semibold text-sm">Heart Rate Trend</h3>
                   <div className="flex gap-1">
-                    {["Today", "Last 7 Days", "Last 30 Days", "Custom"].map((r) => (
-                      <button key={r} onClick={() => setRange(r)} className="px-2.5 py-1 rounded-full text-[11px] f-body"
-                        style={{ background: range === r ? C.cyan : "rgba(255,255,255,0.05)", color: range === r ? "#04121A" : C.muted }}>{r}</button>
+                    {["Today", "7 Days", "Session"].map((r) => (
+                      <button key={r} onClick={() => setRange(r)} className="px-2.5 py-1 rounded-full text-[11px] f-body cursor-pointer"
+                        style={{ background: range === r ? C.cyan : C.subtleBg, color: range === r ? "#04121A" : C.muted }}>{r}</button>
                     ))}
                   </div>
                 </div>
@@ -770,7 +1095,7 @@ useEffect(() => {
                     <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
                     <XAxis dataKey="t" stroke={C.muted2} fontSize={10} tickLine={false} />
                     <YAxis stroke={C.muted2} fontSize={10} tickLine={false} domain={["auto", "auto"]} />
-                    <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} />
+                    <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12, color: C.text }} />
                     <Area type="monotone" dataKey="hr" stroke={C.pulse} fill="url(#hrGrad)" strokeWidth={2} />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -780,109 +1105,273 @@ useEffect(() => {
 
           {active === "analytics" && (
             <>
+              {/* Training Progress Tracker */}
+              {analyticsSummary.progress && (
+                <GlassCard C={C} className="p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="f-display font-semibold text-sm flex items-center gap-2">
+                      <TrendingUp size={16} color={C.green} /> Training Progress Tracker (Latest vs Previous Session)
+                    </h3>
+                    <button onClick={loadSessionsAndSummary} className="text-xs f-body cursor-pointer" style={{ color: C.cyan }}>
+                      Refresh
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {[
+                      { label: "Performance Δ", val: analyticsSummary.progress.performance_delta, unit: "pts", goodUp: true },
+                      { label: "Fatigue Δ", val: analyticsSummary.progress.fatigue_delta, unit: "%", goodUp: false },
+                      { label: "Heart Rate Δ", val: analyticsSummary.progress.hr_delta, unit: "BPM", goodUp: false },
+                      { label: "SpO₂ Δ", val: analyticsSummary.progress.spo2_delta, unit: "%", goodUp: true },
+                    ].map((d) => {
+                      const pos = d.val > 0;
+                      const good = d.goodUp ? d.val >= 0 : d.val <= 0;
+                      return (
+                        <div key={d.label} className="p-3 rounded-xl" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                          <div className="f-body text-xs" style={{ color: C.muted }}>{d.label}</div>
+                          <div className="f-mono text-lg font-semibold mt-1" style={{ color: good ? C.green : C.amber }}>
+                            {pos ? `+${d.val}` : d.val} {d.unit}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </GlassCard>
+              )}
+
               <div className="grid md:grid-cols-2 gap-4">
-                <GlassCard className="p-5">
+                <GlassCard C={C} className="p-5">
                   <h3 className="f-display font-semibold text-sm mb-3">SpO₂ Trend</h3>
-                  <ResponsiveContainer width="100%" height={180}>
+                  <ResponsiveContainer width="100%" height={190}>
                     <LineChart data={history}>
                       <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
                       <XAxis dataKey="t" stroke={C.muted2} fontSize={10} />
                       <YAxis stroke={C.muted2} fontSize={10} domain={[90, 100]} />
-                      <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} />
+                      <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12, color: C.text }} />
                       <Line type="monotone" dataKey="spo2" stroke={C.cyan} strokeWidth={2} dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                 </GlassCard>
-                <GlassCard className="p-5">
+                <GlassCard C={C} className="p-5">
                   <h3 className="f-display font-semibold text-sm mb-3">Movement Intensity</h3>
-                  <ResponsiveContainer width="100%" height={180}>
+                  <ResponsiveContainer width="100%" height={190}>
                     <BarChart data={history}>
                       <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
                       <XAxis dataKey="t" stroke={C.muted2} fontSize={10} />
                       <YAxis stroke={C.muted2} fontSize={10} />
-                      <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} />
+                      <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12, color: C.text }} />
                       <Bar dataKey="movement" fill={C.blue} radius={[3, 3, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </GlassCard>
               </div>
 
-              <GlassCard className="p-5">
-                <h3 className="f-display font-semibold text-sm mb-4">Session History</h3>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm f-body">
-                   <thead>
-  <tr style={{ color: C.muted, borderBottom: `1px solid ${C.border}` }}>
-    {[
-      "Date & Time",
-      "Activity",
-      "Heart Rate",
-      "SpO₂",
-      "Fatigue",
-      "Performance",
-      "Steps",
-    ].map((h) => (
-      <th key={h} className="text-left py-2 font-medium text-xs">
-        {h}
-      </th>
-    ))}
-  </tr>
-</thead>
-                    <tbody>
-  {sessions.map((s) => (
-    <tr key={s.id} style={{ borderBottom: `1px solid ${C.border}` }}>
-      <td>{new Date(s.timestamp).toLocaleString()}</td>
-      <td>{s.activity}</td>
-      <td>{s.heart_rate} BPM</td>
-      <td>{s.spo2}%</td>
-      <td>{s.fatigue}%</td>
-      <td>{s.performance}</td>
-      <td>{s.steps}</td>
-    </tr>
-  ))}
-</tbody>
-                  </table>
-                </div>
+              {/* Weekly Performance Summary */}
+              <GlassCard C={C} className="p-5">
+                <h3 className="f-display font-semibold text-sm mb-3">Weekly Performance Summary (Stored Sessions)</h3>
+                <ResponsiveContainer width="100%" height={220}>
+                  <BarChart data={analyticsSummary.weekly || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
+                    <XAxis dataKey="date" stroke={C.muted2} fontSize={11} />
+                    <YAxis stroke={C.muted2} fontSize={11} />
+                    <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12, color: C.text }} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Bar dataKey="avg_performance" name="Avg Performance" fill={C.green} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="avg_fatigue" name="Avg Fatigue %" fill={C.amber} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="avg_hr" name="Avg HR" fill={C.pulse} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
               </GlassCard>
             </>
           )}
 
           {active === "ai" && (
-  <GlassCard className="p-6">
-    <h2
-      className="f-display text-xl font-semibold mb-4"
-      style={{ color: C.cyan }}
-    >
-      🤖 Gemini AI Coach
-    </h2>
+            <div className="space-y-4">
+              <GlassCard C={C} className="p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="f-display text-xl font-semibold flex items-center gap-2" style={{ color: C.cyan }}>
+                      <Zap size={20} /> Personalized AI Coach
+                    </h2>
+                    <p className="f-mono text-[11px] mt-1" style={{ color: C.muted }}>
+                      Readiness: {coachData?.readiness_score ?? t.readiness_score}/100
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => loadCoach()}
+                    disabled={coachLoading}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl f-body text-xs font-semibold cursor-pointer"
+                    style={{ background: `linear-gradient(135deg, ${C.cyan}, ${C.blue})`, color: "#04121A" }}
+                  >
+                    <RefreshCw size={14} className={coachLoading ? "animate-spin" : ""} />
+                    {coachLoading ? "Refreshing..." : "Refresh Recommendation"}
+                  </button>
+                </div>
 
-    <div
-      className="f-body text-sm whitespace-pre-wrap"
-      style={{
-        color: C.text,
-        lineHeight: "1.8",
-      }}
-    >
-      {coachAdvice
-  ? coachAdvice.split("\n").map((line, index) => (
-      <p key={index} style={{ marginBottom: "12px" }}>
-        {line}
-      </p>
-    ))
-  : "Loading AI coaching advice..."}
-    </div>
-  </GlassCard>
-)}
+                {coachData?.source === "gemini" && coachData?.advice && (
+                  <div className="p-4 rounded-xl mb-5 f-body text-sm whitespace-pre-wrap leading-relaxed" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                    {coachData.advice}
+                  </div>
+                )}
 
-{active === "video" && (
-  <VideoAnalysis />
-)}
+                <div className="grid md:grid-cols-2 gap-4">
+                  {(coachData?.recommendations || []).map((rec, idx) => (
+                    <div key={idx} className="p-4 rounded-xl space-y-2" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="f-mono text-[11px] uppercase" style={{ color: C.cyan }}>{rec.category}</span>
+                        <PriorityBadge C={C} p={rec.priority} />
+                      </div>
+                      <h4 className="f-display font-semibold text-sm">{rec.title}</h4>
+                      <p className="f-body text-xs leading-relaxed" style={{ color: C.text }}>{rec.recommendation}</p>
+                      <div className="pt-2 f-body text-[11px] leading-relaxed" style={{ borderTop: `1px solid ${C.border}`, color: C.muted }}>
+                        <strong style={{ color: C.text }}>Reason:</strong> {rec.reason}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+            </div>
+          )}
+
+          {active === "video" && (
+            <VideoAnalysis
+              theme={C}
+              onVideoAnalyzed={(resObj) => {
+                if (settings.coachNotifsEnabled) {
+                  pushNotification(
+                    `video-${resObj.id || Date.now()}`,
+                    "Video Analysis Complete",
+                    `${resObj.filename}: Overall ${Math.round(resObj.overall_score)}/100 (${resObj.injury_risk} risk).`,
+                    resObj.injury_risk === "High" ? "warning" : "info"
+                  );
+                }
+              }}
+            />
+          )}
+
+          {active === "history" && (
+            <div className="space-y-6">
+              {/* Session Comparison */}
+              <GlassCard C={C} className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <h3 className="f-display font-semibold text-sm flex items-center gap-2">
+                    <GitCompare size={16} color={C.cyan} /> Session Comparison
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    <select value={compareA} onChange={(e) => setCompareA(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg text-xs f-body" style={{ background: C.panel2, border: `1px solid ${C.border}`, color: C.text }}>
+                      {sessions.map((s) => (
+                        <option key={s.id} value={s.id}>Session #{s.id} ({s.activity})</option>
+                      ))}
+                    </select>
+                    <select value={compareB} onChange={(e) => setCompareB(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg text-xs f-body" style={{ background: C.panel2, border: `1px solid ${C.border}`, color: C.text }}>
+                      {sessions.map((s) => (
+                        <option key={s.id} value={s.id}>Session #{s.id} ({s.activity})</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                {sessA && sessB ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                    {[
+                      { label: "Heart Rate", a: `${sessA.heart_rate} BPM`, b: `${sessB.heart_rate} BPM` },
+                      { label: "SpO₂", a: `${sessA.spo2}%`, b: `${sessB.spo2}%` },
+                      { label: "Fatigue", a: `${sessA.fatigue}%`, b: `${sessB.fatigue}%` },
+                      { label: "Performance", a: `${sessA.performance}`, b: `${sessB.performance}` },
+                      { label: "Steps", a: `${sessA.steps}`, b: `${sessB.steps}` },
+                      { label: "Cadence", a: `${sessA.cadence ?? 0} spm`, b: `${sessB.cadence ?? 0} spm` },
+                    ].map((row) => (
+                      <div key={row.label} className="p-3 rounded-xl" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                        <div className="f-body text-[11px]" style={{ color: C.muted }}>{row.label}</div>
+                        <div className="f-mono text-xs mt-1" style={{ color: C.cyan }}>A: {row.a}</div>
+                        <div className="f-mono text-xs" style={{ color: C.green }}>B: {row.b}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="f-body text-xs" style={{ color: C.muted }}>At least 2 stored sessions are needed for comparison.</p>
+                )}
+              </GlassCard>
+
+              {/* Session History Table */}
+              <GlassCard C={C} className="p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="f-display font-semibold text-sm">Stored Session History ({sessions.length})</h3>
+                  <button onClick={loadSessionsAndSummary} className="flex items-center gap-1 text-xs f-body cursor-pointer" style={{ color: C.cyan }}>
+                    <RefreshCw size={13} /> Refresh
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs f-body">
+                    <thead>
+                      <tr style={{ color: C.muted, borderBottom: `1px solid ${C.border}` }}>
+                        {["ID", "Date & Time", "Activity", "HR", "SpO₂", "Fatigue", "Perf", "Steps", "Posture"].map((h) => (
+                          <th key={h} className="text-left py-2 px-2 font-medium">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sessions.map((s) => (
+                        <tr key={s.id} style={{ borderBottom: `1px solid ${C.border}` }}>
+                          <td className="py-2 px-2 f-mono">#{s.id}</td>
+                          <td className="py-2 px-2">{s.timestamp ? new Date(s.timestamp).toLocaleString() : "-"}</td>
+                          <td className="py-2 px-2">{s.activity}</td>
+                          <td className="py-2 px-2 f-mono">{s.heart_rate} BPM</td>
+                          <td className="py-2 px-2 f-mono">{s.spo2}%</td>
+                          <td className="py-2 px-2 f-mono">{s.fatigue}%</td>
+                          <td className="py-2 px-2 f-mono">{s.performance}</td>
+                          <td className="py-2 px-2 f-mono">{s.steps}</td>
+                          <td className="py-2 px-2">{s.posture || "Good"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </GlassCard>
+            </div>
+          )}
+
+          {active === "reports" && (
+            <GlassCard C={C} className="p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="f-display text-xl font-semibold flex items-center gap-2">
+                    <FileText size={20} color={C.cyan} /> Athlete Performance Report
+                  </h2>
+                  <p className="f-body text-xs mt-1" style={{ color: C.muted }}>
+                    Generated from your stored SQLite session metrics, AI Coach guidance, and latest video biomechanics analysis.
+                  </p>
+                </div>
+                <button
+                  onClick={() => window.open(`${API_BASE}/api/report`, "_blank")}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl f-body text-sm font-semibold cursor-pointer"
+                  style={{ background: C.green, color: "#04121A" }}
+                >
+                  <Download size={16} /> Download PDF Report
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <StatChip C={C} icon={Heart} label="Latest HR" value={t.hr} unit="BPM" color={C.pulse} />
+                <StatChip C={C} icon={Wind} label="SpO₂" value={t.spo2} unit="%" color={C.cyan} />
+                <StatChip C={C} icon={Flame} label="Fatigue" value={t.fatigue} unit="%" color={C.amber} />
+                <StatChip C={C} icon={Gauge} label="Readiness" value={t.readiness_score} unit="/100" color={C.green} />
+              </div>
+
+              <div className="p-4 rounded-xl" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                <div className="f-display font-semibold text-sm mb-2">Included AI Coaching Summary</div>
+                <p className="f-body text-xs whitespace-pre-wrap leading-relaxed" style={{ color: C.muted }}>
+                  {coachData?.advice || "Click Refresh Recommendation in AI Coach or download the PDF directly — the server generates the latest coaching summary automatically."}
+                </p>
+              </div>
+            </GlassCard>
+          )}
 
           {active === "achievements" && (
             <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4">
               {BADGES.map((b, i) => (
-                <GlassCard key={i} className="p-5 flex items-start gap-3" style={{ opacity: b.earned ? 1 : 0.5 }}>
-                  <div className="p-2.5 rounded-lg" style={{ background: b.earned ? `${C.cyan}1A` : "rgba(255,255,255,0.04)" }}>
+                <GlassCard C={C} key={i} className="p-5 flex items-start gap-3" style={{ opacity: b.earned ? 1 : 0.5 }}>
+                  <div className="p-2.5 rounded-lg" style={{ background: b.earned ? `${C.cyan}1A` : C.subtleBg }}>
                     {b.earned ? <b.icon size={18} color={C.cyan} /> : <Lock size={18} color={C.muted2} />}
                   </div>
                   <div>
@@ -895,23 +1384,43 @@ useEffect(() => {
           )}
         </div>
       </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={C}
+        dark={dark}
+        setDark={setDark}
+        settings={settings}
+        onSaveSettings={onSaveSettings}
+        condition={t.condition || "normal"}
+        onChangeCondition={handleChangeCondition}
+      />
     </div>
   );
 }
 
 /* ============================== COACH DASHBOARD ============================== */
-function CoachDashboard({ tick, onLogout, name }) {
+function CoachDashboard({ tick, onLogout, name, dark, setDark, C, settings, onSaveSettings }) {
   const [active, setActive] = useState("overview");
   const [collapsed, setCollapsed] = useState(false);
-  const [dark, setDark] = useState(true);
   const [query, setQuery] = useState("");
+  const [activityFilter, setActivityFilter] = useState("All");
   const [sortBy, setSortBy] = useState("performance");
   const [selected, setSelected] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [readAlertIds, setReadAlertIds] = useState([]);
 
-  const withTelemetry = useMemo(() => PLAYERS.map((p) => ({ ...p, t: telemetryAt(p.seed, tick, p.fitnessBase), online: p.seed % 5 !== 0 })), [tick]);
+  const withTelemetry = useMemo(
+    () => PLAYERS.map((p) => ({ ...p, t: telemetryAt(p.seed, tick, p.fitnessBase), simulated: true })),
+    [tick]
+  );
 
   const filtered = useMemo(() => {
     let arr = withTelemetry.filter((p) => p.name.toLowerCase().includes(query.toLowerCase()));
+    if (activityFilter !== "All") {
+      arr = arr.filter((p) => p.t.activity === activityFilter);
+    }
     arr.sort((a, b) => {
       if (sortBy === "performance") return b.t.performance - a.t.performance;
       if (sortBy === "fitness") return b.t.fitness - a.t.fitness;
@@ -919,21 +1428,33 @@ function CoachDashboard({ tick, onLogout, name }) {
       return 0;
     });
     return arr;
-  }, [withTelemetry, query, sortBy]);
+  }, [withTelemetry, query, activityFilter, sortBy]);
 
   const alerts = useMemo(() => withTelemetry.flatMap((p) => {
     const a = [];
-    if (p.t.hr > 165) a.push({ p: p.name, text: `Abnormal heart rate: ${p.t.hr} BPM`, level: "critical" });
-    if (p.t.spo2 < 94) a.push({ p: p.name, text: `Low SpO₂: ${p.t.spo2}%`, level: "critical" });
-    if (!p.online) a.push({ p: p.name, text: `Inactive / device offline`, level: "warning" });
+    if (p.t.hr > 165) a.push({ id: `hr-${p.id}`, p: p.name, text: `Abnormal heart rate: ${p.t.hr} BPM`, level: "critical" });
+    if (p.t.spo2 < 94.5) a.push({ id: `spo2-${p.id}`, p: p.name, text: `Low SpO₂: ${p.t.spo2}%`, level: "critical" });
+    if (p.t.fatigue > 72) a.push({ id: `fat-${p.id}`, p: p.name, text: `High fatigue: ${p.t.fatigue}%`, level: "warning" });
     return a;
   }), [withTelemetry]);
+
+  const notifications = useMemo(
+    () =>
+      alerts.map((a) => ({
+        id: a.id,
+        title: a.p,
+        message: a.text,
+        level: a.level,
+        time: "Live Demo",
+        read: readAlertIds.includes(a.id),
+      })),
+    [alerts, readAlertIds]
+  );
 
   const teamAvgHr = Math.round(withTelemetry.reduce((s, p) => s + p.t.hr, 0) / withTelemetry.length);
   const teamAvgSpo2 = Math.round((withTelemetry.reduce((s, p) => s + p.t.spo2, 0) / withTelemetry.length) * 10) / 10;
   const teamPerf = Math.round(withTelemetry.reduce((s, p) => s + p.t.performance, 0) / withTelemetry.length);
   const teamFatigue = Math.round(withTelemetry.reduce((s, p) => s + p.t.fatigue, 0) / withTelemetry.length);
-  const activeCount = withTelemetry.filter((p) => p.online).length;
 
   const items = [
     { key: "overview", label: "Overview", icon: Gauge },
@@ -942,206 +1463,204 @@ function CoachDashboard({ tick, onLogout, name }) {
     { key: "alerts", label: "Alerts", icon: Bell },
   ];
 
-  if (selected) {
-    const p = withTelemetry.find((x) => x.id === selected);
-    const hist = Array.from({ length: 24 }, (_, i) => {
-      const tt = tick - (23 - i);
-      const h = telemetryAt(p.seed, tt, p.fitnessBase);
-      return { t: `${i}`, hr: h.hr, spo2: h.spo2, movement: h.movement, gyro: Math.abs(h.gyro.x) };
-    });
-    const msgs = aiMessagesFor(p.t);
-    return (
-      <div className="min-h-screen flex f-body" style={{ background: C.void, color: C.text }}>
-        <FontStyles />
-        <Sidebar items={items} active={active} setActive={(k) => { setSelected(null); setActive(k); }} collapsed={collapsed} setCollapsed={setCollapsed}
-          onLogout={onLogout} roleLabel="Coach" name={name} />
-        <div className="flex-1 min-w-0">
-          <TopBar title={`${p.name} · #${p.jersey}`} connected={p.online} lastUpdated="just now" dark={dark} setDark={setDark} />
-          <div className="p-6 space-y-6 overflow-y-auto" style={{ maxHeight: "calc(100vh - 73px)" }}>
-            <button onClick={() => setSelected(null)} className="flex items-center gap-1 f-body text-sm" style={{ color: C.cyan }}>
-              <ChevronLeft size={15} /> Back to players
-            </button>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              <GlassCard className="p-4 flex flex-col items-center"><Ring value={(p.t.hr / 190) * 100} color={C.pulse} label="Heart Rate" sub={`${p.t.hr} BPM`} /></GlassCard>
-              <GlassCard className="p-4 flex flex-col items-center"><Ring value={p.t.spo2} color={C.cyan} label="SpO₂" sub={`${p.t.spo2}%`} /></GlassCard>
-              <GlassCard className="p-4 flex flex-col items-center"><Ring value={p.t.fatigue} color={C.amber} label="Fatigue" sub={`${p.t.fatigue}%`} /></GlassCard>
-              <GlassCard className="p-4 flex flex-col items-center"><Ring value={p.t.performance} color={C.green} label="Performance" sub={`${p.t.performance}/100`} /></GlassCard>
-              <GlassCard className="p-4 flex flex-col items-center"><Ring value={p.t.fitness} color={C.blue} label="Fitness" sub={`${p.t.fitness}/100`} /></GlassCard>
-            </div>
-            <div className="grid md:grid-cols-2 gap-4">
-              <GlassCard className="p-5">
-                <h3 className="f-display font-semibold text-sm mb-3">Heart Rate Trend</h3>
-                <ResponsiveContainer width="100%" height={170}>
-                  <AreaChart data={hist}>
-                    <defs><linearGradient id="hrGrad2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.pulse} stopOpacity={0.4} /><stop offset="100%" stopColor={C.pulse} stopOpacity={0} /></linearGradient></defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
-                    <XAxis dataKey="t" stroke={C.muted2} fontSize={10} /><YAxis stroke={C.muted2} fontSize={10} />
-                    <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} />
-                    <Area type="monotone" dataKey="hr" stroke={C.pulse} fill="url(#hrGrad2)" strokeWidth={2} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </GlassCard>
-              <GlassCard className="p-5">
-                <h3 className="f-display font-semibold text-sm mb-3">SpO₂ &amp; Movement</h3>
-                <ResponsiveContainer width="100%" height={170}>
-                  <LineChart data={hist}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
-                    <XAxis dataKey="t" stroke={C.muted2} fontSize={10} /><YAxis stroke={C.muted2} fontSize={10} />
-                    <Tooltip contentStyle={{ background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} />
-                    <Line type="monotone" dataKey="spo2" stroke={C.cyan} strokeWidth={2} dot={false} />
-                    <Line type="monotone" dataKey="movement" stroke={C.blue} strokeWidth={2} dot={false} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </GlassCard>
-            </div>
-            <GlassCard className="p-5">
-              <h3 className="f-display font-semibold text-sm mb-3">Activity Timeline</h3>
-              <div className="flex items-center gap-4 f-body text-sm" style={{ color: C.muted }}>
-                <span className="flex items-center gap-1.5"><Clock size={14} /> Session duration: 42 min</span>
-                <span>Current: <b style={{ color: C.text }}>{p.t.activity}</b></span>
-                <span>Fatigue: <b style={{ color: p.t.fatigue > 70 ? C.pulse : C.text }}>{p.t.fatigue}%</b></span>
-              </div>
-            </GlassCard>
-            <div className="space-y-3">
-              <h3 className="f-display font-semibold text-sm">AI Recommendations for {p.name.split(" ")[0]}</h3>
-              {msgs.map((m, i) => (
-                <GlassCard key={i} className="p-4 flex gap-3 items-start">
-                  <div className="p-2 rounded-lg flex-shrink-0" style={{ background: "rgba(255,255,255,0.05)" }}><m.icon size={16} /></div>
-                  <div><PriorityBadge p={m.p} /><p className="f-body text-sm mt-2">{m.text}</p></div>
-                </GlassCard>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const selectedPlayer = selected ? withTelemetry.find((x) => x.id === selected) : null;
 
   return (
     <div className="min-h-screen flex f-body" style={{ background: C.void, color: C.text }}>
-      <FontStyles />
-      <Sidebar items={items} active={active} setActive={setActive} collapsed={collapsed} setCollapsed={setCollapsed}
-        onLogout={onLogout} roleLabel="Coach" name={name} />
-      <div className="flex-1 min-w-0">
-        <TopBar title={active === "overview" ? "Team Overview" : active === "players" ? "Players" : active === "leaderboard" ? "Leaderboard" : "Alerts"}
-          connected={true} lastUpdated="just now" dark={dark} setDark={setDark} notifCount={alerts.length} />
-        <div className="p-6 space-y-6 overflow-y-auto" style={{ maxHeight: "calc(100vh - 73px)" }}>
+      <FontStyles C={C} />
+      <Sidebar
+        C={C}
+        items={items}
+        active={active}
+        setActive={(k) => { setSelected(null); setActive(k); }}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        onLogout={onLogout}
+        roleLabel="Coach"
+        name={name}
+      />
+      <div className="flex-1 min-w-0 flex flex-col">
+        <TopBar
+          title={
+            selectedPlayer
+              ? `${selectedPlayer.name} · #${selectedPlayer.jersey}`
+              : active === "overview"
+              ? "Team Overview"
+              : active === "players"
+              ? "Players"
+              : active === "leaderboard"
+              ? "Leaderboard"
+              : "Team Alerts"
+          }
+          dark={dark}
+          setDark={setDark}
+          C={C}
+          notifications={notifications}
+          onMarkRead={(id) => setReadAlertIds((prev) => [...prev, id])}
+          onMarkAllRead={() => setReadAlertIds(alerts.map((a) => a.id))}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
 
-          {active === "overview" && (
+        <div className="p-6 space-y-6 overflow-y-auto flex-1" style={{ maxHeight: "calc(100vh - 76px)" }}>
+          {selectedPlayer ? (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatChip icon={Users} label="Total Players" value={PLAYERS.length} unit="" color={C.blue} />
-                <StatChip icon={Radio} label="Active Players" value={activeCount} unit="" color={C.green} />
-                <StatChip icon={Wifi} label="Connected Devices" value={activeCount} unit="" color={C.cyan} />
-                <StatChip icon={Play} label="Live Sessions" value={activeCount} unit="" color={C.amber} />
+              <button onClick={() => setSelected(null)} className="flex items-center gap-1 f-body text-sm cursor-pointer" style={{ color: C.cyan }}>
+                <ChevronLeft size={15} /> Back to players
+              </button>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={(selectedPlayer.t.hr / 190) * 100} color={C.pulse} label="Heart Rate" sub={`${selectedPlayer.t.hr} BPM`} /></GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={selectedPlayer.t.spo2} color={C.cyan} label="SpO₂" sub={`${selectedPlayer.t.spo2}%`} /></GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={selectedPlayer.t.fatigue} color={C.amber} label="Fatigue" sub={`${selectedPlayer.t.fatigue}%`} /></GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={selectedPlayer.t.performance} color={C.green} label="Performance" sub={`${selectedPlayer.t.performance}/100`} /></GlassCard>
+                <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={selectedPlayer.t.fitness} color={C.blue} label="Fitness" sub={`${selectedPlayer.t.fitness}/100`} /></GlassCard>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={(teamAvgHr / 190) * 100} color={C.pulse} label="Avg Team HR" sub={`${teamAvgHr} BPM`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={teamAvgSpo2} color={C.cyan} label="Avg Team SpO₂" sub={`${teamAvgSpo2}%`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={teamPerf} color={C.green} label="Team Performance" sub={`${teamPerf}/100`} /></GlassCard>
-                <GlassCard className="p-4 flex flex-col items-center"><Ring value={teamFatigue} color={C.amber} label="Team Fatigue" sub={`${teamFatigue}%`} /></GlassCard>
-              </div>
-              <GlassCard className="p-5">
-                <h3 className="f-display font-semibold text-sm mb-4">Team Roster</h3>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {withTelemetry.slice(0, 6).map((p) => (
-                    <button key={p.id} onClick={() => setSelected(p.id)} className="text-left p-3 rounded-xl transition hover:opacity-90" style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${C.border}` }}>
-                      <div className="flex items-center justify-between">
-                        <span className="f-body text-sm font-medium">{p.name}</span>
-                        <ConnDot connected={p.online} />
-                      </div>
-                      <div className="flex items-center gap-3 mt-1.5 f-mono text-xs" style={{ color: C.muted }}>
-                        <span className="flex items-center gap-1"><Heart size={11} color={C.pulse} />{p.t.hr}</span>
-                        <span className="flex items-center gap-1"><Wind size={11} color={C.cyan} />{p.t.spo2}%</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </GlassCard>
-            </>
-          )}
-
-          {active === "players" && (
-            <>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search size={15} className="absolute left-3 top-2.5" color={C.muted} />
-                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search players..."
-                    className="w-full pl-9 pr-3 py-2 rounded-lg f-body text-sm outline-none" style={{ background: "rgba(255,255,255,0.04)", border: `1px solid ${C.border}`, color: C.text }} />
-                </div>
-                <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="px-3 py-2 rounded-lg f-body text-sm outline-none"
-                  style={{ background: C.panel2, border: `1px solid ${C.border}`, color: C.text }}>
-                  <option value="performance">Sort: Performance</option>
-                  <option value="fitness">Sort: Fitness</option>
-                  <option value="fatigue">Sort: Fatigue</option>
-                </select>
-                {["All", "Idle", "Walking", "Running", "Sprinting"].map((f) => (
-                  <span key={f} className="px-2.5 py-1 rounded-full text-[11px] f-body" style={{ background: "rgba(255,255,255,0.04)", color: C.muted, border: `1px solid ${C.border}` }}>{f}</span>
-                ))}
-              </div>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filtered.map((p) => (
-                  <GlassCard key={p.id} className="p-5 cursor-pointer transition hover:opacity-95" style={{}}>
-                    <div onClick={() => setSelected(p.id)}>
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <h4 className="f-display font-semibold text-sm">{p.name}</h4>
-                          <p className="f-body text-xs" style={{ color: C.muted }}>#{p.jersey} · {p.position}</p>
-                        </div>
-                        <ConnDot connected={p.online} />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 mt-4">
-                        <div className="flex items-center gap-1.5 f-mono text-sm"><Heart size={13} color={C.pulse} />{p.t.hr} BPM</div>
-                        <div className="flex items-center gap-1.5 f-mono text-sm"><Wind size={13} color={C.cyan} />{p.t.spo2}%</div>
-                        <div className="flex items-center gap-1.5 f-body text-xs" style={{ color: C.muted }}><Activity size={13} />{p.t.activity}</div>
-                        <div className="flex items-center gap-1.5 f-body text-xs" style={{ color: C.muted }}><Gauge size={13} />Perf {p.t.performance}</div>
-                      </div>
-                      <div className="flex items-center justify-between mt-3 pt-3" style={{ borderTop: `1px solid ${C.border}` }}>
-                        <span className="f-body text-xs" style={{ color: C.muted }}>Fitness {p.t.fitness}/100</span>
-                        <ChevronRight size={14} color={C.muted} />
-                      </div>
-                    </div>
+              <div className="space-y-3">
+                <h3 className="f-display font-semibold text-sm">AI Recommendations for {selectedPlayer.name}</h3>
+                {aiMessagesFor(selectedPlayer.t).map((m, i) => (
+                  <GlassCard C={C} key={i} className="p-4 flex gap-3 items-start">
+                    <div className="p-2 rounded-lg flex-shrink-0" style={{ background: C.subtleBg }}><m.icon size={16} /></div>
+                    <div><PriorityBadge C={C} p={m.p} /><p className="f-body text-sm mt-2">{m.text}</p></div>
                   </GlassCard>
                 ))}
               </div>
             </>
-          )}
+          ) : (
+            <>
+              {active === "overview" && (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <StatChip C={C} icon={Users} label="Total Players" value={PLAYERS.length} unit="" color={C.blue} />
+                    <StatChip C={C} icon={Radio} label="Active Athletes" value={PLAYERS.length} unit="" color={C.cyan} />
+                    <StatChip C={C} icon={Heart} label="Avg Team HR" value={teamAvgHr} unit="BPM" color={C.pulse} />
+                    <StatChip C={C} icon={AlertTriangle} label="Active Alerts" value={alerts.length} unit="" color={C.amber} />
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={(teamAvgHr / 190) * 100} color={C.pulse} label="Avg Team HR" sub={`${teamAvgHr} BPM`} /></GlassCard>
+                    <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={teamAvgSpo2} color={C.cyan} label="Avg Team SpO₂" sub={`${teamAvgSpo2}%`} /></GlassCard>
+                    <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={teamPerf} color={C.green} label="Team Performance" sub={`${teamPerf}/100`} /></GlassCard>
+                    <GlassCard C={C} className="p-4 flex flex-col items-center"><Ring C={C} value={teamFatigue} color={C.amber} label="Team Fatigue" sub={`${teamFatigue}%`} /></GlassCard>
+                  </div>
+                  <GlassCard C={C} className="p-5">
+                    <h3 className="f-display font-semibold text-sm mb-4">Team Roster</h3>
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {withTelemetry.map((p) => (
+                        <button key={p.id} onClick={() => setSelected(p.id)} className="text-left p-3 rounded-xl transition hover:opacity-90 cursor-pointer" style={{ background: C.subtleBg, border: `1px solid ${C.border}` }}>
+                          <div className="flex items-center justify-between">
+                            <span className="f-body text-sm font-medium">{p.name}</span>
+                            <span className="f-mono text-[11px]" style={{ color: C.muted }}>#{p.jersey}</span>
+                          </div>
+                          <div className="flex items-center gap-3 mt-1.5 f-mono text-xs" style={{ color: C.muted }}>
+                            <span className="flex items-center gap-1"><Heart size={11} color={C.pulse} />{p.t.hr}</span>
+                            <span className="flex items-center gap-1"><Wind size={11} color={C.cyan} />{p.t.spo2}%</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </GlassCard>
+                </>
+              )}
 
-          {active === "leaderboard" && (
-            <GlassCard className="p-5">
-              <h3 className="f-display font-semibold text-sm mb-4">Leaderboard · Performance Score</h3>
-              <div className="space-y-2">
-                {[...withTelemetry].sort((a, b) => b.t.performance - a.t.performance).map((p, i) => (
-                  <div key={p.id} onClick={() => setSelected(p.id)} className="flex items-center gap-4 p-3 rounded-xl cursor-pointer" style={{ background: i < 3 ? "rgba(34,211,238,0.06)" : "rgba(255,255,255,0.02)" }}>
-                    <span className="f-mono text-sm w-6" style={{ color: i === 0 ? C.amber : C.muted }}>{i + 1}</span>
-                    <span className="flex-1 f-body text-sm">{p.name}</span>
-                    <span className="f-body text-xs" style={{ color: C.muted }}>#{p.jersey}</span>
-                    <span className="f-mono text-sm font-semibold" style={{ color: C.green }}>{p.t.performance}</span>
+              {active === "players" && (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative flex-1 min-w-[200px]">
+                      <Search size={15} className="absolute left-3 top-2.5" color={C.muted} />
+                      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search players..."
+                        className="w-full pl-9 pr-3 py-2 rounded-lg f-body text-sm outline-none" style={{ background: C.subtleBg, border: `1px solid ${C.border}`, color: C.text }} />
+                    </div>
+                    <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="px-3 py-2 rounded-lg f-body text-sm outline-none"
+                      style={{ background: C.panel2, border: `1px solid ${C.border}`, color: C.text }}>
+                      <option value="performance">Sort: Performance</option>
+                      <option value="fitness">Sort: Fitness</option>
+                      <option value="fatigue">Sort: Fatigue</option>
+                    </select>
+                    {["All", "Idle", "Walking", "Running", "Sprinting"].map((f) => (
+                      <button
+                        key={f}
+                        onClick={() => setActivityFilter(f)}
+                        className="px-3 py-1.5 rounded-full text-[11px] f-body cursor-pointer"
+                        style={{
+                          background: activityFilter === f ? C.cyan : C.subtleBg,
+                          color: activityFilter === f ? "#04121A" : C.muted,
+                          border: `1px solid ${C.border}`,
+                        }}
+                      >
+                        {f}
+                      </button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </GlassCard>
-          )}
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filtered.map((p) => (
+                      <GlassCard C={C} key={p.id} className="p-5 cursor-pointer transition hover:opacity-95">
+                        <div onClick={() => setSelected(p.id)}>
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <h4 className="f-display font-semibold text-sm">{p.name}</h4>
+                              <p className="f-body text-xs" style={{ color: C.muted }}>#{p.jersey} · {p.position}</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 mt-4">
+                            <div className="flex items-center gap-1.5 f-mono text-sm"><Heart size={13} color={C.pulse} />{p.t.hr} BPM</div>
+                            <div className="flex items-center gap-1.5 f-mono text-sm"><Wind size={13} color={C.cyan} />{p.t.spo2}%</div>
+                            <div className="flex items-center gap-1.5 f-body text-xs" style={{ color: C.muted }}><Activity size={13} />{p.t.activity}</div>
+                            <div className="flex items-center gap-1.5 f-body text-xs" style={{ color: C.muted }}><Gauge size={13} />Perf {p.t.performance}</div>
+                          </div>
+                        </div>
+                      </GlassCard>
+                    ))}
+                  </div>
+                </>
+              )}
 
-          {active === "alerts" && (
-            <div className="space-y-3 max-w-2xl">
-              {alerts.length === 0 && <GlassCard className="p-6 text-center f-body text-sm" style={{ color: C.muted }}>No active alerts — the whole team looks steady.</GlassCard>}
-              {alerts.map((a, i) => (
-                <GlassCard key={i} className="p-4 flex items-center gap-3">
-                  <div className="p-2 rounded-lg" style={{ background: a.level === "critical" ? "rgba(251,113,133,0.12)" : "rgba(251,191,36,0.12)" }}>
-                    <AlertTriangle size={16} color={a.level === "critical" ? C.pulse : C.amber} />
+              {active === "leaderboard" && (
+                <GlassCard C={C} className="p-5">
+                  <h3 className="f-display font-semibold text-sm mb-4">Leaderboard · Performance Score</h3>
+                  <div className="space-y-2">
+                    {[...withTelemetry].sort((a, b) => b.t.performance - a.t.performance).map((p, i) => (
+                      <div key={p.id} onClick={() => setSelected(p.id)} className="flex items-center gap-4 p-3 rounded-xl cursor-pointer" style={{ background: i < 3 ? "rgba(34,211,238,0.08)" : C.subtleBg }}>
+                        <span className="f-mono text-sm w-6" style={{ color: i === 0 ? C.amber : C.muted }}>{i + 1}</span>
+                        <span className="flex-1 f-body text-sm">{p.name}</span>
+                        <span className="f-body text-xs" style={{ color: C.muted }}>#{p.jersey}</span>
+                        <span className="f-mono text-sm font-semibold" style={{ color: C.green }}>{p.t.performance}</span>
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex-1">
-                    <span className="f-body text-sm font-medium">{a.p}</span>
-                    <p className="f-body text-xs" style={{ color: C.muted }}>{a.text}</p>
-                  </div>
-                  <PriorityBadge p={a.level} />
                 </GlassCard>
-              ))}
-            </div>
+              )}
+
+              {active === "alerts" && (
+                <div className="space-y-3 max-w-2xl">
+                  {alerts.length === 0 && <GlassCard C={C} className="p-6 text-center f-body text-sm" style={{ color: C.muted }}>No active alerts — the whole team looks steady.</GlassCard>}
+                  {alerts.map((a) => (
+                    <GlassCard C={C} key={a.id} className="p-4 flex items-center gap-3">
+                      <div className="p-2 rounded-lg" style={{ background: a.level === "critical" ? "rgba(251,113,133,0.12)" : "rgba(251,191,36,0.12)" }}>
+                        <AlertTriangle size={16} color={a.level === "critical" ? C.pulse : C.amber} />
+                      </div>
+                      <div className="flex-1">
+                        <span className="f-body text-sm font-medium">{a.p}</span>
+                        <p className="f-body text-xs" style={{ color: C.muted }}>{a.text}</p>
+                      </div>
+                      <PriorityBadge C={C} p={a.level} />
+                    </GlassCard>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={C}
+        dark={dark}
+        setDark={setDark}
+        settings={settings}
+        onSaveSettings={onSaveSettings}
+        condition="normal"
+        onChangeCondition={() => {}}
+      />
     </div>
   );
 }
@@ -1150,7 +1669,73 @@ function CoachDashboard({ tick, onLogout, name }) {
 export default function App() {
   const navigate = useNavigate();
 
-  const [session, setSession] = useState(null);
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("sports_ai_dark");
+    return saved === null ? true : saved === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("sports_ai_dark", String(dark));
+  }, [dark]);
+
+  const C = useMemo(() => getTheme(dark), [dark]);
+
+  const [settings, setSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem("sports_ai_settings");
+      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  });
+
+  const handleSaveSettings = (next) => {
+    setSettings(next);
+    localStorage.setItem("sports_ai_settings", JSON.stringify(next));
+  };
+
+  const [session, setSession] = useState(() => {
+    try {
+      const raw =
+        localStorage.getItem("sports_ai_session") ||
+        sessionStorage.getItem("sports_ai_session");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.user?.role && parsed?.token ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Verify persisted session token in background on page refresh without kicking valid users out
+  useEffect(() => {
+    if (!session?.token) return;
+    let cancelled = false;
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    })
+      .then((res) => {
+        if (res.status === 401 && !cancelled) {
+          setSession(null);
+          localStorage.removeItem("sports_ai_session");
+          sessionStorage.removeItem("sports_ai_session");
+        } else if (res.ok) {
+          return res.json();
+        }
+      })
+      .then((data) => {
+        if (!cancelled && data?.user) {
+          setSession((prev) => (prev ? { ...prev, user: data.user } : prev));
+        }
+      })
+      .catch(() => {
+        // Keep current session on transient network error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.token]);
+
   const [tick, setTick] = useState(Math.floor(Date.now() / 1000 / 2));
 
   useEffect(() => {
@@ -1158,70 +1743,88 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  const handleLogin = (role) => {
-    setSession({
-      role,
-      name: role === "player" ? "Alex Carter" : "Coach Delgado",
-    });
-
-    navigate(role === "player" ? "/player" : "/coach");
+  const handleLoginSuccess = (token, user, remember = true) => {
+    const nextSession = { token, user };
+    setSession(nextSession);
+    localStorage.removeItem("sports_ai_session");
+    sessionStorage.removeItem("sports_ai_session");
+    if (remember) {
+      localStorage.setItem("sports_ai_session", JSON.stringify(nextSession));
+    } else {
+      sessionStorage.setItem("sports_ai_session", JSON.stringify(nextSession));
+    }
+    navigate(user.role === "coach" ? "/coach" : "/player");
   };
 
   const handleLogout = () => {
+    fetch(`${API_BASE}/api/auth/logout`, { method: "POST" }).catch(() => {});
     setSession(null);
+    localStorage.removeItem("sports_ai_session");
+    sessionStorage.removeItem("sports_ai_session");
     navigate("/");
   };
+
+  const userRole = session?.user?.role;
+  const userName = session?.user?.name;
 
   return (
     <Routes>
       <Route
         path="/"
-        element={
-          <Landing
-            onGetStarted={() => navigate("/login")}
-          />
-        }
+        element={<Landing C={C} dark={dark} setDark={setDark} onGetStarted={() => navigate(userRole ? (userRole === "coach" ? "/coach" : "/player") : "/login")} />}
       />
-
       <Route
         path="/login"
         element={
-          <LoginPage
-            onLogin={handleLogin}
-            onBack={() => navigate("/")}
-          />
+          userRole ? (
+            <Navigate to={userRole === "coach" ? "/coach" : "/player"} replace />
+          ) : (
+            <LoginPage C={C} onLoginSuccess={handleLoginSuccess} onBack={() => navigate("/")} />
+          )
         }
       />
-
       <Route
         path="/player"
         element={
-          session?.role === "player" ? (
+          userRole === "player" ? (
             <PlayerDashboard
               tick={tick}
               onLogout={handleLogout}
-              name={session?.name}
+              dark={dark}
+              setDark={setDark}
+              C={C}
+              settings={{ ...settings, name: userName || settings.name }}
+              onSaveSettings={handleSaveSettings}
             />
+          ) : userRole === "coach" ? (
+            <Navigate to="/coach" replace />
           ) : (
             <Navigate to="/login" replace />
           )
         }
       />
-
       <Route
         path="/coach"
         element={
-          session?.role === "coach" ? (
+          userRole === "coach" ? (
             <CoachDashboard
               tick={tick}
               onLogout={handleLogout}
-              name={session?.name}
+              name={userName || "Coach Delgado"}
+              dark={dark}
+              setDark={setDark}
+              C={C}
+              settings={settings}
+              onSaveSettings={handleSaveSettings}
             />
+          ) : userRole === "player" ? (
+            <Navigate to="/player" replace />
           ) : (
             <Navigate to="/login" replace />
           )
         }
       />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

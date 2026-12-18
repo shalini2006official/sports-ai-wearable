@@ -1,83 +1,49 @@
 import os
-from urllib import response
-from urllib import response
 import google.generativeai as genai
-from matplotlib import text
 
-# Use the same API key you used in gemini_coach.py
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-2.0-flash")
 
-import os
+_vision_model = None
+if GEMINI_API_KEY:
+    try:
+        genai.configure(api_key=GEMINI_API_KEY)
+        _vision_model = genai.GenerativeModel(GEMINI_VISION_MODEL)
+    except Exception as e:
+        print(f"Gemini Vision init failed, using local CV report: {e}")
+        _vision_model = None
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-genai.configure(api_key=GEMINI_API_KEY)
 
-model = genai.GenerativeModel("gemini-3.5-flash")
+def enrich_video_report_with_gemini(frame_folder: str, cv_result: dict) -> dict:
+    """
+    If GEMINI_API_KEY is configured, optionally enrich the CV analysis with Gemini Vision.
+    Always falls back cleanly to the deterministic OpenCV biomechanical report.
+    """
+    if not (_vision_model and os.path.isdir(frame_folder)):
+        return cv_result
 
+    try:
+        images = []
+        for file in sorted(os.listdir(frame_folder))[:6]:
+            if file.endswith(".jpg"):
+                path = os.path.join(frame_folder, file)
+                with open(path, "rb") as f:
+                    images.append({"mime_type": "image/jpeg", "data": f.read()})
+        if not images:
+            return cv_result
 
-def analyze_frames(frame_folder):
+        prompt = (
+            "You are a sports biomechanics coach. Based on these sequential frames and "
+            f"measured CV scores (Posture {cv_result['posture_score']}/100, "
+            f"Balance {cv_result['balance_score']}/100, Consistency {cv_result['consistency_score']}/100), "
+            "write a concise 3-sentence coaching summary in plain text (no markdown)."
+        )
+        response = _vision_model.generate_content([prompt] + images)
+        text = (response.text or "").replace("**", "").replace("##", "").replace("#", "").strip()
+        if text:
+            cv_result["summary"] = text
+            cv_result["source"] = "gemini_vision+cv"
+    except Exception as e:
+        print(f"Gemini Vision enrichment skipped: {e}")
 
-    prompt = """
-You are an expert sports coach.
-
-Analyze these sports images.
-
-Write the response as plain text.
-
-Do NOT use Markdown.
-
-Do NOT use **
-
-Do NOT use ###
-
-Do NOT use bullet symbols.
-
-Use this format:
-
-Body Posture:
-...
-
-Balance:
-...
-
-Footwork:
-...
-
-Movement Quality:
-...
-
-Injury Risk:
-...
-
-Performance Tips:
-...
-
-Keep it concise and easy to read.
-"""
-
-    images = []
-
-    for file in sorted(os.listdir(frame_folder)):
-
-        if file.endswith(".jpg"):
-
-            path = os.path.join(frame_folder, file)
-
-            images.append({
-                "mime_type": "image/jpeg",
-                "data": open(path, "rb").read()
-            })
-
-    response = model.generate_content([prompt] + images)
-
-    text = response.text
-
-# Remove Markdown
-    text = text.replace("###", "")
-    text = text.replace("##", "")
-    text = text.replace("#", "")
-    text = text.replace("**", "")
-    text = text.replace("*", "")
-    text = text.replace("---", "")
-    text = text.replace("`", "")
-
-    return text
+    return cv_result
